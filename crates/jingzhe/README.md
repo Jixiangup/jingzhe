@@ -2,7 +2,7 @@
 
 `jingzhe` 提供 Telegram API 通信、命令声明、共享状态、消息和回调路由、长轮询及可选的 Axum Webhook。入口为 `src/jingzhe.rs`。
 
-官方 API 文档：[https://core.telegram.org/bots/api](https://core.telegram.org/bots/api)。于 **2026 年 11 月 27 日**核对[更新日志](https://core.telegram.org/bots/api-changelog)，当前按 **Bot API 10.5** 实现下面列出的部分方法及常用参数，尚未完整支持该版本。
+官方 API 文档：[https://core.telegram.org/bots/api](https://core.telegram.org/bots/api)。于 **2026 年 11 月 27 日**核对[更新日志](https://core.telegram.org/bots/api-changelog)，`jingzhe::api` 完整建模 **Bot API 10.5 的 194 个方法、997 个参数和 426 个类型（1992 个字段）**。根命名空间保留已有便捷请求和常用模型。
 
 ## API 请求
 
@@ -30,7 +30,60 @@ async fn main() -> anyhow::Result<()> {
 
 `Bot::new`、请求 Builder、按钮构造和处理器注册都不联网。只有显式异步调用执行网络操作。`Bot::client()` 提供可克隆的轻量 `ApiClient`，不包含路由和应用状态；Context 同样只共享该客户端。
 
-扩展未内置方法时，实现 `Request`，声明 `Response` 和 `Method::Custom("方法名")`，复用 JSON、单文件 multipart、超时、错误处理和日志。内置方法统一使用 `Method` 枚举。自定义方法名必须非空且只含 ASCII 字母和数字。
+扩展未来新增方法时，实现 `Request`，声明 `Response` 和 `Method::Custom("方法名")`，复用 JSON、多文件 multipart、超时、错误处理和日志。内置方法统一使用 `Method` 枚举。自定义方法名必须非空且只含 ASCII 字母和数字；本地上传文件通过 `Attachment::at` 和 `Request::attachments` 绑定到 JSON pointer，旧的单文件 `upload` 扩展仍可使用。
+
+### 完整 Bot API 10.5
+
+完整方法、对象和联合类型使用 `jingzhe::api`。每个请求的 `new(...)` 接受官方表格中的必填参数，可选参数通过同名方法设置；不增加额外 JSON 标签。10.5 中部分发送接口允许临时回调回复，因此 `chat_id` 是可选参数，使用 `.chat_id(...)` 设置。
+
+```rust
+use jingzhe::{Bot, InputFile, api};
+
+async fn send(bot: &Bot, chat_id: i64) -> jingzhe::Result<()> {
+    bot.request(
+        api::SendMessage::new("完整协议入口")
+            .chat_id(chat_id)
+            .link_preview_options(api::LinkPreviewOptions::new().is_disabled(true)),
+    ).await?;
+
+    bot.request(
+        api::SendVideo::new(InputFile::path("video.mp4"))
+            .chat_id(chat_id)
+            .thumbnail(InputFile::path("thumbnail.jpg"))
+            .supports_streaming(true),
+    ).await?;
+
+    bot.request(api::EditMessageReplyMarkup::new().chat_id(chat_id).message_id(7)
+        .reply_markup(api::InlineKeyboardMarkup::new(Vec::new()))).await?;
+    Ok(())
+}
+```
+
+完整入口包括转发/复制/批量删除、全部媒体和相册、贴纸、投票、群组成员与权限、邀请链接、论坛话题、Inline Mode、Mini App、支付/Stars/订阅、商业账户、礼物、故事、游戏、Passport、富消息、Widgets、临时消息和机器人资料/设置。命令作用域及语言、Webhook 证书及 IP、完整消息参数均已建模。所有字段和方法保留官方文档链接，逐项清单见 [`protocol/COVERAGE.md`](../../protocol/COVERAGE.md)。
+
+已知固定的 `type`、`status`、`source` 和必为 true 的标志由类型固定；`api::True` 表示只能为 true 的结果或字段。联合类型接受具体对象的 `.into()`；嵌套对象使用 Box 控制异步线程栈大小，构造器和设置方法仍直接接受原对象。未知对象字段保存在 `extra`，枚举只接受本版本已知的分支。`InputFile` 保留本地文件到实际请求时才读取，序列化后的 `attach://` 引用不包含文件字节。
+
+构造器负责协议结构，Telegram 负责权限、资格、业务约束和互斥/条件必填参数等服务端校验。完整入口不承诺把所有官方自然语言约束都转为本地校验。根命名空间的便捷请求继续提供已有本地校验和返回类型，两个入口共用客户端。
+
+### 完整事件类型
+
+`.on_event("inline_query", ...)` 可以为任意 Update 事件字段注册类型化处理器。显式事件路由优先于命令、普通消息和按钮回调路由；同一字段只能注册一次。使用 `.on_event("message", ...)` 会接管新消息，包括其中的命令。
+
+```rust
+use jingzhe::{Bot, Context, api};
+
+fn inline_bot(token: String) -> jingzhe::Result<Bot> {
+    Ok(Bot::new(token)?.on_event("inline_query", |context: Context, query: api::InlineQuery| async move {
+        let article = api::InlineQueryResultArticle::new(
+            "result-1", "回复", api::InputTextMessageContent::new(query.query),
+        );
+        context.request(api::AnswerInlineQuery::new(query.id, vec![article.into()])).await?;
+        Ok::<_, jingzhe::Error>(())
+    }))
+}
+```
+
+其他处理器可通过 `context.api_event()?` 读取完整 `api::Update`。外部服务已经解析完整模型时，可使用 `bot.process_api_update(update).await`。旧 `Update` 和 Message 的 `extra` 仍保留未建模字段；长轮询和 Webhook 共用这些事件路由。可运行 `cargo run -p jingzhe --example full_api` 体验完整消息与 Inline Mode；Inline Mode 需在 BotFather 中启用。
 
 ## Context、State 与命令
 
@@ -194,9 +247,11 @@ Webhook 在读取请求体前使用常量时间比较校验 `X-Telegram-Bot-Api-
 cargo run -p jingzhe --example files
 ```
 
-`InputFile::file_id` 复用已有文件，`url` 由 Telegram 下载远程文件，`bytes` 上传内存字节，`path` 直到显式请求才有界读取本地文件。发送图片、文档和动画共享单文件 multipart 支持，JSON 参数仍使用官方字段名。当前上传和下载均限制为 20 MiB；这是库的资源上限，低于 Telegram 部分媒体接口的 50 MB 官方上限，图片还受官方 10 MB 及尺寸限制。未提供多文件媒体组、缩略图上传或流式下载。
+`InputFile::file_id` 复用已有文件，`url` 由 Telegram 下载远程文件，`bytes` 上传内存字节，`path` 直到显式请求才有界读取本地文件。完整协议自动收集任意嵌套层级的上传文件，为相册、媒体缩略图、封面、富消息、贴纸、故事和 Webhook 证书生成独立 multipart 引用，JSON 参数保留官方字段名。
 
-Mini App 已提供 `InlineButton::web_app`、`KeyboardButton::web_app`、`MenuButton::WebApp`、`SetChatMenuButton`、消息中的 `WebAppData` 和 `AnswerWebAppQuery`。后者的 InlineQueryResult 暂以原始 JSON Value 提供，不宣称所有 Mini App 结果类型都已建模。用户输入和 Mini App 数据必须由业务验证。
+默认每个文件上传和下载上限仍为 20 MiB，可通过 `bot.file_limits(50_000_000, 20_000_000)?` 调整；官方各接口限制仍适用，本地还限制图片不超过 10 MB、缩略图不超过 200 kB。上传文件会有界读入内存；`download` 返回完整字节，`download_to(&file, &mut writer).await?` 将下载分块写入异步目标，避免缓存整个文件，支持便捷和完整入口的 File 类型。失败可能留下部分输出，调用方负责目标的 flush、原子替换和清理。
+
+Mini App 的原有入口保持可用。`api::AnswerWebAppQuery` 和 `api::AnswerInlineQuery` 使用完整的 `api::InlineQueryResult` 与 `api::InputMessageContent` 联合类型；保存预制消息、预制键盘按钮等方法也位于 `api`。根命名空间的旧 `AnswerWebAppQuery` 继续接受原始 JSON。用户输入和 Mini App 数据必须由业务验证。
 
 ## 配置与代理
 
@@ -223,7 +278,7 @@ Mini App 已提供 `InlineButton::web_app`、`KeyboardButton::web_app`、`MenuBu
 
 ## 协议覆盖
 
-以下表格是本次内置范围，链接均为 Telegram 官方文档。可选字段只支持表中明确列出的常用参数，其余可通过自定义 Request 扩展。发送文字和媒体的 reply_markup 支持四种键盘/回复界面对象，编辑文字的 reply_markup 仅支持 InlineKeyboard。
+`jingzhe::api` 的完整清单见 [`protocol/COVERAGE.md`](../../protocol/COVERAGE.md)，与官方 10.5 的全部方法、参数、字段和联合类型列表逐项核对。以下表格只说明根命名空间保留的 18 个便捷请求及其参数，不代表完整入口的覆盖上限。发送文字和媒体的 reply_markup 支持四种键盘/回复界面对象，编辑文字的 reply_markup 仅支持 InlineKeyboard。
 
 | 请求 | 返回 | 已支持参数 |
 | --- | --- | --- |
@@ -248,13 +303,15 @@ Mini App 已提供 `InlineButton::web_app`、`KeyboardButton::web_app`、`MenuBu
 
 BotFullInfo 覆盖 10.5 当前字段。Message、User、Chat、Update 及媒体类型为常用字段的部分模型，未知字段保存在 `extra`，聊天和实体类型保留未知字符串，未知事件不会使整批更新因事件种类无法识别而解析失败。已知字段缺失或类型不符仍会返回解析错误。
 
-尚未内置富消息、Widgets、媒体组、支付、论坛管理等其余 API，没有自签名证书上传、完整命令 scope/language 参数或业务数据库。官方已支持的功能不等于本库已提供。当前所有验证使用虚构凭据及本地 HTTP 服务，未执行真实 Telegram 服务端到端测试。
+覆盖的是 Bot API 10.5 的请求和数据协议；多步会话、业务数据库、持久化队列、业务去重、统一发送调度及自动重试策略仍由应用实现。项目尚未发布。当前所有验证使用虚构凭据及本地 HTTP 服务，未执行真实 Telegram 服务端到端测试；线上权限、额度、支付资格、客户端兼容和官方限制仍需在实际账户环境验证。
 
 ## 验证与许可证
 
-所有测试均位于 `tests/`，包括 API JSON/multipart、文件、回复键盘及消息标记、Token 和代理脱敏、代理转发、Context/State、命令路由、回调边界、长轮询、Webhook 和配置覆盖。`tests/macros.rs` 使用 trybuild 执行真实编译通过与失败案例。
+所有测试均位于 `tests/`。完整协议清单测试覆盖每个官方对象的字段往返，以及每个官方方法的全部参数 JSON 和成功响应解码；场景测试验证嵌套多文件、富消息、Inline Mode、Stars 发票、证书、流式下载和类型化事件。原有 API、文件、键盘、脱敏、代理、路由、长轮询、Webhook 和配置测试继续执行。`tests/macros.rs` 使用 trybuild 执行真实编译通过与失败案例。清单测试验证结构，不等同于真实服务的业务约束测试。
 
 ```sh
+python3 tools/generate_bot_api.py --check
+python3 tools/verify_bot_api.py
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --all-features -- -D warnings
 cargo test --workspace --all-features

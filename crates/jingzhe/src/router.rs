@@ -1,5 +1,10 @@
 use std::{
-    collections::HashSet, error::Error as StandardError, fmt, future::Future, pin::Pin, sync::Arc,
+    collections::{BTreeMap, HashSet},
+    error::Error as StandardError,
+    fmt,
+    future::Future,
+    pin::Pin,
+    sync::Arc,
 };
 
 use tracing::{debug, error, warn};
@@ -117,6 +122,7 @@ pub(crate) type ErrorRoute<State> = Arc<
 >;
 
 pub(crate) struct Router<State> {
+    pub(crate) events: BTreeMap<&'static str, MessageRoute<State>>,
     pub(crate) commands: Vec<CommandDefinition<State>>,
     pub(crate) message: Option<MessageRoute<State>>,
     pub(crate) unhandled: Option<MessageRoute<State>>,
@@ -130,6 +136,7 @@ pub(crate) struct Router<State> {
 impl<State> Default for Router<State> {
     fn default() -> Self {
         Self {
+            events: BTreeMap::new(),
             commands: Vec::new(),
             message: None,
             unhandled: None,
@@ -145,6 +152,7 @@ impl<State> Default for Router<State> {
 impl<State> Clone for Router<State> {
     fn clone(&self) -> Self {
         Self {
+            events: self.events.clone(),
             commands: self.commands.clone(),
             message: self.message.clone(),
             unhandled: self.unhandled.clone(),
@@ -162,6 +170,22 @@ impl<State: Send + Sync + 'static> Bot<State> {
         &self,
         context: Context<State>,
     ) -> std::result::Result<(), HandlerError> {
+        if !self.router.events.is_empty() {
+            let event = serde_json::to_value(context.event()).map_err(|error| Error::Encode {
+                message: self.client.redact(format!("匹配完整协议事件失败：{error}")),
+            })?;
+            for (field, handler) in &self.router.events {
+                if event.get(field).is_some_and(|value| !value.is_null()) {
+                    debug!(
+                        update_id = context.event().update_id,
+                        event_type = field,
+                        "匹配到完整协议事件处理器"
+                    );
+                    return handler(context).await;
+                }
+            }
+        }
+
         if let Some(query) = &context.event().callback_query {
             debug!(update_id = context.event().update_id, "开始匹配按钮回调");
 

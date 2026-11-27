@@ -1,4 +1,5 @@
 use std::{
+    collections::HashSet,
     error::Error as StandardError,
     fmt,
     time::{Duration, Instant},
@@ -12,10 +13,12 @@ use reqwest::{
 };
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::Value;
-use tokio::io::AsyncReadExt;
+use tokio::io::{AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tracing::{debug, error, info, trace, warn};
 
-use crate::{ApiError, Error, File, InputFile, Request, ResponseParameters, Result};
+use crate::{
+    ApiError, Attachment, DownloadFile, Error, InputFile, Request, ResponseParameters, Result,
+};
 
 const MAX_RESPONSE_BYTES: usize = 1024 * 1024;
 const MAX_FILE_BYTES: usize = 20 * 1024 * 1024;
@@ -32,6 +35,8 @@ pub struct ApiClient {
     api_url: Url,
     request_timeout: Duration,
     proxy: ProxyMode,
+    upload_limit: usize,
+    download_limit: usize,
 }
 
 #[derive(Clone)]
@@ -113,6 +118,8 @@ impl ApiClient {
             api_url,
             request_timeout: Duration::from_secs(30),
             proxy,
+            upload_limit: MAX_FILE_BYTES,
+            download_limit: MAX_FILE_BYTES,
         })
     }
 
@@ -176,7 +183,25 @@ impl ApiClient {
         Ok(self)
     }
 
-    /// 通过 POST JSON 执行请求，返回该请求声明的结果类型。
+    /// Set per-file upload and download resource limits, in bytes.
+    ///
+    /// Defaults to 20 MiB for each direction. Telegram's method-specific limits
+    /// still apply; the client also caps photos at 10 MB and thumbnails at 200 kB.
+    ///
+    /// # Errors
+    /// Returns a parameter error if either limit is zero or exceeds half of usize::MAX.
+    pub fn file_limits(mut self, upload: usize, download: usize) -> Result<Self> {
+        if upload == 0 || download == 0 || upload > usize::MAX / 2 || download > usize::MAX / 2 {
+            return Err(Error::InvalidParameter {
+                message: "文件大小上限必须大于零且不能超过系统可表示范围的一半",
+            });
+        }
+        self.upload_limit = upload;
+        self.download_limit = download;
+        Ok(self)
+    }
+
+    /// 通过 POST JSON 或 multipart 执行请求，返回该请求声明的结果类型。
     ///
     /// 这是显式联网入口，不启动事件循环，也不自动重试。限流时返回
     /// [`ApiError`] 中的 `retry_after`，由调用方决定等待和重试策略。
@@ -260,7 +285,7 @@ impl ApiClient {
             });
         }
 
-        let request_body = serde_json::to_vec(request).map_err(|error| Error::Encode {
+        let request_body = serde_json::to_value(request).map_err(|error| Error::Encode {
             message: redact(error.to_string(), &self.token),
         })?;
 
@@ -273,11 +298,6 @@ impl ApiClient {
             .push(&format!("bot{}", self.token))
             .push(method_name);
 
-        trace!(
-            request_bytes = request_body.len(),
-            "请求编码完成，准备发送 POST JSON"
-        );
-
         let timeout = request
             .timeout_hint()
             .map_or(self.request_timeout, |hint| hint.max(self.request_timeout));
@@ -286,43 +306,119 @@ impl ApiClient {
                 message: "请求的超时时间超出系统时钟范围",
             });
         }
-        let mut builder = self.client.post(url).timeout(timeout);
+        let builder = self.client.post(url).timeout(timeout);
 
-        if let Some(file) = request.upload() {
-            let object: serde_json::Map<String, Value> = serde_json::from_slice(&request_body)
-                .map_err(|_| Error::Encode {
-                    message: "multipart 请求参数必须序列化为对象".into(),
-                })?;
-            let mut form = Form::new();
-
-            for (name, value) in object {
-                if value.is_null() {
-                    continue;
-                }
-                let text = match value {
-                    Value::String(text) => text,
-                    other => other.to_string(),
-                };
-                form = form.text(name, text);
-            }
-
-            let limit = if RequestType::METHOD
-                .as_str()
-                .eq_ignore_ascii_case("sendPhoto")
-            {
-                10_000_000
-            } else {
-                MAX_FILE_BYTES
-            };
-            form = form.part("file", self.upload_part(file, limit).await?);
-            builder = builder.multipart(form);
-        } else {
-            builder = builder
+        let attachments = request.attachments();
+        if attachments.is_empty() {
+            let bytes = serde_json::to_vec(&request_body).map_err(|error| Error::Encode {
+                message: redact(error.to_string(), &self.token),
+            })?;
+            trace!(
+                request_bytes = bytes.len(),
+                "请求编码完成，准备发送 POST JSON"
+            );
+            Ok(builder
                 .header("content-type", "application/json")
-                .body(request_body);
+                .body(bytes))
+        } else {
+            let form = self
+                .prepare_multipart(method_name, request_body, attachments)
+                .await?;
+            Ok(builder.multipart(form))
+        }
+    }
+
+    async fn prepare_multipart(
+        &self,
+        method: &str,
+        mut body: Value,
+        attachments: Vec<Attachment<'_>>,
+    ) -> Result<Form> {
+        let mut form = Form::new();
+        let mut pointers = HashSet::new();
+
+        for (index, attachment) in attachments.into_iter().enumerate() {
+            let (name, limit) =
+                self.bind_attachment(method, &mut body, &attachment, index, &mut pointers)?;
+            form = form.part(name, self.upload_part(attachment.file, limit).await?);
         }
 
-        Ok(builder)
+        let object = body.as_object().ok_or_else(|| Error::Encode {
+            message: "multipart 请求参数必须序列化为对象".into(),
+        })?;
+        for (name, value) in object {
+            if value.is_null() {
+                continue;
+            }
+            let text = match value {
+                Value::String(text) => text.clone(),
+                other => other.to_string(),
+            };
+            form = form.text(name.clone(), text);
+        }
+
+        trace!(
+            file_count = pointers.len(),
+            "多文件请求编码完成，准备发送 multipart"
+        );
+        Ok(form)
+    }
+
+    fn bind_attachment(
+        &self,
+        method: &str,
+        body: &mut Value,
+        attachment: &Attachment<'_>,
+        index: usize,
+        pointers: &mut HashSet<String>,
+    ) -> Result<(String, usize)> {
+        let Some(pointer) = attachment.pointer.as_deref() else {
+            if !pointers.insert(String::new()) {
+                return Err(Error::InvalidParameter {
+                    message: "旧式单文件上传不能重复绑定文件",
+                });
+            }
+            return Ok(("file".into(), self.attachment_limit(method, "", body)));
+        };
+
+        if !pointers.insert(pointer.to_owned()) {
+            return Err(Error::InvalidParameter {
+                message: "同一上传字段不能重复绑定文件",
+            });
+        }
+        let limit = self.attachment_limit(method, pointer, body);
+        let value = body.pointer_mut(pointer).ok_or(Error::InvalidParameter {
+            message: "上传文件的 JSON pointer 没有指向请求中的字段",
+        })?;
+        if !value.is_string() {
+            return Err(Error::InvalidParameter {
+                message: "上传文件字段必须编码为字符串",
+            });
+        }
+
+        let name = format!("file_{index}");
+        *value = Value::String(format!("attach://{name}"));
+        Ok((name, limit))
+    }
+
+    fn attachment_limit(&self, method: &str, pointer: &str, body: &Value) -> usize {
+        if pointer.ends_with("/thumbnail") {
+            return self.upload_limit.min(200_000);
+        }
+        let is_photo = pointer.rsplit_once('/').is_some_and(|(parent, field)| {
+            field == "photo"
+                || (field == "media"
+                    && body
+                        .pointer(parent)
+                        .and_then(|value| value.get("type"))
+                        .and_then(Value::as_str)
+                        == Some("photo"))
+        });
+        if method == "sendPhoto" || is_photo {
+            self.upload_limit.min(10_000_000)
+        } else {
+            self.upload_limit
+        }
     }
 
     async fn read_and_decode<ResponseType: DeserializeOwned>(
@@ -410,13 +506,31 @@ impl ApiClient {
         })
     }
 
-    /// 根据 getFile 返回的元数据下载文件，完整请求超时和 20 MiB 上限同样生效。
+    /// 根据 getFile 返回的元数据下载文件，应用请求超时及配置的下载上限（默认 20 MiB）。
     /// 官方文档：<https://core.telegram.org/bots/api#getfile>。
     ///
     /// # 错误
     /// 缺少路径、路径不安全、文件过大、HTTP、网络或超时失败时返回错误。
-    pub async fn download(&self, file: &File) -> Result<Vec<u8>> {
-        let path = file.file_path.as_deref().ok_or(Error::InvalidParameter {
+    pub async fn download(&self, file: &(impl DownloadFile + ?Sized)) -> Result<Vec<u8>> {
+        let mut data = Vec::new();
+        self.download_to(file, &mut data).await?;
+        Ok(data)
+    }
+
+    /// Stream a file into an asynchronous writer without buffering the full body.
+    ///
+    /// The writer can contain partial output if the transfer fails. The caller owns
+    /// flushing, persistence and cleanup of its destination.
+    /// Official documentation: <https://core.telegram.org/bots/api#getfile>.
+    ///
+    /// # Errors
+    /// Returns contextual path, size, HTTP, network, timeout or destination-write errors.
+    pub async fn download_to<Writer: AsyncWrite + Unpin>(
+        &self,
+        file: &(impl DownloadFile + ?Sized),
+        writer: &mut Writer,
+    ) -> Result<u64> {
+        let path = file.download_path().ok_or(Error::InvalidParameter {
             message: "文件缺少 file_path，请先调用 GetFile",
         })?;
         if path.is_empty()
@@ -432,11 +546,11 @@ impl ApiClient {
             });
         }
         if file
-            .file_size
-            .is_some_and(|size| size > MAX_FILE_BYTES as u64)
+            .download_size()
+            .is_some_and(|size| size > self.download_limit as u64)
         {
             return Err(Error::ResponseTooLarge {
-                limit: MAX_FILE_BYTES,
+                limit: self.download_limit,
             });
         }
 
@@ -469,29 +583,39 @@ impl ApiClient {
         }
         if response
             .content_length()
-            .is_some_and(|size| size > MAX_FILE_BYTES as u64)
+            .is_some_and(|size| size > self.download_limit as u64)
         {
             return Err(Error::ResponseTooLarge {
-                limit: MAX_FILE_BYTES,
+                limit: self.download_limit,
             });
         }
 
-        let mut data = Vec::new();
+        let mut written = 0usize;
         while let Some(chunk) = response
             .chunk()
             .await
             .map_err(|error| network_error(error, &self.token))?
         {
-            if chunk.len() > MAX_FILE_BYTES - data.len() {
+            if chunk.len() > self.download_limit - written {
                 return Err(Error::ResponseTooLarge {
-                    limit: MAX_FILE_BYTES,
+                    limit: self.download_limit,
                 });
             }
-            data.extend_from_slice(&chunk);
+            writer
+                .write_all(&chunk)
+                .await
+                .map_err(|error| Error::Operation {
+                    operation: "写入下载文件",
+                    message: format!(
+                        "目标写入失败，请检查磁盘空间、目标权限或连接状态：{}",
+                        redact(error.to_string(), &self.token)
+                    ),
+                })?;
+            written += chunk.len();
         }
 
-        debug!(file_bytes = data.len(), "Telegram 文件下载完成");
-        Ok(data)
+        debug!(file_bytes = written, "Telegram 文件下载完成");
+        Ok(written as u64)
     }
 
     async fn upload_part(&self, file: &InputFile, limit: usize) -> Result<Part> {

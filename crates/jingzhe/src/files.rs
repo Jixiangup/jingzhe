@@ -1,10 +1,37 @@
 use std::{fmt, path::PathBuf, sync::Arc};
 
-use serde::{Serialize, Serializer};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+/// Download metadata shared by the ergonomic and complete protocol models.
+pub trait DownloadFile {
+    /// The relative path returned by getFile, if available.
+    fn download_path(&self) -> Option<&str>;
+
+    /// The advertised file size, if available.
+    fn download_size(&self) -> Option<u64>;
+}
+
+impl DownloadFile for crate::File {
+    fn download_path(&self) -> Option<&str> {
+        self.file_path.as_deref()
+    }
+    fn download_size(&self) -> Option<u64> {
+        self.file_size
+    }
+}
+
+impl DownloadFile for crate::api::File {
+    fn download_path(&self) -> Option<&str> {
+        self.file_path.as_deref()
+    }
+    fn download_size(&self) -> Option<u64> {
+        self.file_size.and_then(|size| u64::try_from(size).ok())
+    }
+}
 
 /// Telegram 文件来源，构造时不会读取磁盘或访问网络。
 /// 官方文档：<https://core.telegram.org/bots/api#sending-files>。
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub enum InputFile {
     /// 复用 Telegram 文件 ID。
     FileId(String),
@@ -19,6 +46,46 @@ pub enum InputFile {
     },
     /// 在显式异步请求时有界读取并上传本地文件。
     Path(PathBuf),
+}
+
+/// A local file attached at a JSON pointer in a multipart request.
+///
+/// Custom requests can return these from [`crate::Request::attachments`].
+/// The pointer identifies the string that will become an `attach://` reference.
+#[derive(Debug)]
+pub struct Attachment<'a> {
+    pub(crate) pointer: Option<String>,
+    pub(crate) file: &'a InputFile,
+}
+
+impl<'a> Attachment<'a> {
+    /// Attach a local file at an RFC 6901 JSON pointer, for example `/media/0/media`.
+    pub fn at(pointer: impl Into<String>, file: &'a InputFile) -> Self {
+        Self {
+            pointer: Some(pointer.into()),
+            file,
+        }
+    }
+
+    pub(crate) fn legacy(file: &'a InputFile) -> Self {
+        Self {
+            pointer: None,
+            file,
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for InputFile {
+    fn deserialize<DeserializerType: Deserializer<'de>>(
+        deserializer: DeserializerType,
+    ) -> Result<Self, DeserializerType::Error> {
+        let value = String::deserialize(deserializer)?;
+        if value.starts_with("https://") || value.starts_with("http://") {
+            Ok(Self::Url(value))
+        } else {
+            Ok(Self::FileId(value))
+        }
+    }
 }
 
 impl InputFile {

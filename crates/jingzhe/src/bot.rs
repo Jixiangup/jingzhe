@@ -1,11 +1,12 @@
 use std::{collections::HashSet, future::Future, sync::Arc, time::Duration};
 
-use tokio::sync::OnceCell;
+use serde::de::DeserializeOwned;
+use tokio::{io::AsyncWrite, sync::OnceCell};
 
 use crate::{
     ApiClient, BotCommand, Callback, CallbackData, CallbackHandler, CommandDefinition, Context,
-    Error, File, HandlerError, HandlerFailure, PollingConfig, Request, Result, SetMyCommands,
-    Update, router::Router,
+    DownloadFile, Error, HandlerError, HandlerFailure, PollingConfig, Request, Result,
+    SetMyCommands, Update, router::Router,
 };
 
 /// 统一的机器人入口，可直接请求 API，也可显式注册和运行事件处理器。
@@ -73,7 +74,8 @@ impl Bot {
         let mut router = Router::default();
         router.registration_errors = self.router.registration_errors.clone();
 
-        if !self.router.commands.is_empty()
+        if !self.router.events.is_empty()
+            || !self.router.commands.is_empty()
             || self.router.message.is_some()
             || self.router.unhandled.is_some()
             || !self.router.callbacks.is_empty()
@@ -158,13 +160,35 @@ impl<State: Send + Sync + 'static> Bot<State> {
         self.client.request(request).await
     }
 
-    /// 下载 GetFile 返回的文件，最多读取 20 MiB。
+    /// 下载 GetFile 返回的文件，默认最多读取 20 MiB，可通过 file_limits 调整。
     /// 官方文档：<https://core.telegram.org/bots/api#getfile>。
     ///
     /// # 错误
     /// 路径、大小、HTTP、网络或超时失败时返回错误。
-    pub async fn download(&self, file: &File) -> Result<Vec<u8>> {
+    pub async fn download(&self, file: &(impl DownloadFile + ?Sized)) -> Result<Vec<u8>> {
         self.client.download(file).await
+    }
+
+    /// Configure per-file upload and download limits in bytes; does not perform I/O.
+    ///
+    /// # Errors
+    /// Returns an error if the limits are zero or cannot be represented safely.
+    pub fn file_limits(mut self, upload: usize, download: usize) -> Result<Self> {
+        self.client = Arc::new(self.client.as_ref().clone().file_limits(upload, download)?);
+        Ok(self)
+    }
+
+    /// Stream a getFile result into a caller-owned asynchronous destination.
+    /// Official documentation: <https://core.telegram.org/bots/api#getfile>.
+    ///
+    /// # Errors
+    /// Propagates metadata, size, transfer and destination errors; output may be partial.
+    pub async fn download_to<Writer: AsyncWrite + Unpin>(
+        &self,
+        file: &(impl DownloadFile + ?Sized),
+        writer: &mut Writer,
+    ) -> Result<u64> {
+        self.client.download_to(file, writer).await
     }
 
     /// 显式提供本机器人用户名，避免第一次处理定向命令时调用 getMe。
@@ -314,6 +338,98 @@ impl<State: Send + Sync + 'static> Bot<State> {
             Box::pin(async move { task.await.map_err(Into::into) })
         }));
         self
+    }
+
+    /// Register a typed handler for a named Update field, such as `inline_query`.
+    ///
+    /// Explicit event routes run before command, message and callback routes.
+    /// Use the corresponding [`crate::api`] type as Event. Duplicate field routes
+    /// are rejected by validate; constructors and registration perform no I/O.
+    /// Official documentation: <https://core.telegram.org/bots/api#update>.
+    pub fn on_event<Event, Function, HandlerTask, Failure>(
+        mut self,
+        field: &'static str,
+        handler: Function,
+    ) -> Self
+    where
+        Event: DeserializeOwned + Send + 'static,
+        Function: Fn(Context<State>, Event) -> HandlerTask + Send + Sync + 'static,
+        HandlerTask: Future<Output = std::result::Result<(), Failure>> + Send + 'static,
+        Failure: Into<HandlerError>,
+    {
+        let router = Arc::make_mut(&mut self.router);
+        if field == "update_id" || field.is_empty() {
+            router
+                .registration_errors
+                .push("事件处理器需要 Update 中的事件字段名，不能使用 update_id 或空名称");
+        }
+        if router.events.contains_key(field) {
+            router
+                .registration_errors
+                .push("同一 Update 事件字段只能注册一个处理器");
+        }
+        router.events.insert(
+            field,
+            Arc::new(move |context| {
+                let event = serde_json::to_value(context.event())
+                    .map_err(|error| Error::Encode {
+                        message: context
+                            .client
+                            .redact(format!("编码类型化事件失败：{error}")),
+                    })
+                    .and_then(|mut value| {
+                        let event = value
+                            .get_mut(field)
+                            .ok_or(Error::InvalidParameter {
+                                message: "当前 Update 缺少所注册的事件字段",
+                            })?
+                            .take();
+                        serde_json::from_value(event).map_err(|error| Error::Decode {
+                            message: context.client.redact(format!(
+                                "解析 {field} 事件失败，请使用对应的 jingzhe::api 类型：{error}"
+                            )),
+                        })
+                    });
+                match event {
+                    Ok(event) => {
+                        let task = handler(context, event);
+                        Box::pin(async move { task.await.map_err(Into::into) })
+                    }
+                    Err(error) => Box::pin(async move { Err(error.into()) }),
+                }
+            }),
+        );
+        self
+    }
+
+    /// Process a fully typed Bot API 10.5 update using the existing routing runtime.
+    /// Official documentation: <https://core.telegram.org/bots/api#update>.
+    ///
+    /// # Errors
+    /// Conversion and handler failures retain the original update ID and propagate.
+    pub async fn process_api_update(
+        &self,
+        update: crate::api::Update,
+    ) -> std::result::Result<(), HandlerFailure> {
+        let update_id = update.update_id;
+        let event = serde_json::to_value(update)
+            .map_err(|error| Error::Encode {
+                message: self.client.redact(format!("编码完整协议更新失败：{error}")),
+            })
+            .and_then(|value| {
+                serde_json::from_value(value).map_err(|error| Error::Decode {
+                    message: self
+                        .client
+                        .redact(format!("转换完整协议更新到处理器失败：{error}")),
+                })
+            });
+        match event {
+            Ok(update) => self.process_update(update).await,
+            Err(error) => Err(HandlerFailure {
+                update_id,
+                source: Arc::new(error),
+            }),
+        }
     }
 
     /// 本地校验处理器注册及重复命令，不联网。

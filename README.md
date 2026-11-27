@@ -4,7 +4,7 @@
 
 以 `Bot` 为统一入口：既能单独请求 API，也能逐个注册命令、共享状态、处理消息和类型化回调，并通过长轮询或可选 Axum Webhook 接收更新。
 
-当前针对 **Bot API 10.5**，于 **2026 年 11 月 27 日**核对[官方文档](https://core.telegram.org/bots/api)及[更新日志](https://core.telegram.org/bots/api-changelog)。已内置 18 个 API 方法，提供这些方法的常用参数，**尚未完整覆盖该版本的全部方法、参数和类型**。具体覆盖范围和限制见[主 crate README](crates/jingzhe/README.md#协议覆盖)。
+当前针对 **Bot API 10.5**，于 **2026 年 11 月 27 日**核对[官方文档](https://core.telegram.org/bots/api)及[更新日志](https://core.telegram.org/bots/api-changelog)。`jingzhe::api` 完整建模 **194 个方法、997 个参数、426 个类型和 1992 个字段**，包括富消息、Widgets、临时消息、支付、论坛、商业账户等。根命名空间保留已有 18 个便捷请求和常用模型。完整清单见[协议覆盖表](protocol/COVERAGE.md)，用法及限制见[主 crate README](crates/jingzhe/README.md#完整-bot-api-105)。
 
 ## 运行示例
 
@@ -85,6 +85,7 @@ NO_PROXY=localhost,127.0.0.1
 | [`get_me`](crates/jingzhe/examples/get_me.rs) | 最小 API 请求、TOML、日志、代理 | `cargo run -p jingzhe --example get_me` |
 | [`polling`](crates/jingzhe/examples/polling.rs) | 命令、State、消息、回调、菜单、退出 | `cargo run -p jingzhe --example polling` |
 | [`files`](crates/jingzhe/examples/files.rs) | 路径上传、下载、复用 file_id | 设置 `TELEGRAM_CHAT_ID`、`UPLOAD_PATH` 后运行 `cargo run -p jingzhe --example files` |
+| [`full_api`](crates/jingzhe/examples/full_api.rs) | 完整类型的消息、富消息、Widgets、Inline Mode | `cargo run -p jingzhe --example full_api` |
 | [`webhook`](crates/jingzhe/examples/webhook.rs) | 自带 Axum 服务、认证、优雅退出 | 设置进程环境变量 `WEBHOOK_URL`、`WEBHOOK_SECRET` 后运行 `cargo run -p jingzhe --features webhook --example webhook` |
 | [`axum_integration`](crates/jingzhe/examples/axum_integration.rs) | 将路由挂载到已有 Axum 服务 | 设置同样的 Webhook 环境变量后运行 `cargo run -p jingzhe --features webhook --example axum_integration` |
 
@@ -102,6 +103,8 @@ NO_PROXY=localhost,127.0.0.1
 所有测试位于所属 crate 的 `tests/`，使用本地模拟服务、虚构 Update 和 Token，包括宏的真实编译通过与编译失败测试，无需真实 Telegram 凭据。
 
 ```sh
+python3 tools/generate_bot_api.py --check
+python3 tools/verify_bot_api.py
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --all-features -- -D warnings
 cargo test --workspace --all-features
@@ -109,4 +112,4 @@ cargo test --workspace --no-default-features
 RUSTDOCFLAGS='-D warnings' cargo doc --workspace --all-features --no-deps
 ```
 
-目前未执行真实 Telegram 服务的端到端验证，未实现内置富消息和 Widgets 方法，也不包含游戏、积分、数据库等业务。
+目前未执行真实 Telegram 服务的端到端验证。协议覆盖包含全部官方方法及类型，线上权限、额度、支付资格和客户端兼容仍需真实环境验证。多步会话、数据库、持久化队列、业务幂等与发送调度由应用负责。
