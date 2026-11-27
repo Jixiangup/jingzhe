@@ -1,9 +1,13 @@
 use std::collections::HashSet;
 
-use serde::{Serialize, Serializer, ser::Error as SerializeError};
+use super::take_field;
+use serde::{
+    Deserialize, Deserializer, Serialize, Serializer, de::Error as DeserializeError,
+    ser::Error as SerializeError,
+};
 use serde_json::Value;
 
-use crate::WebAppInfo;
+use crate::{ChatAdministratorRights, WebAppInfo};
 
 macro_rules! options {
     ($link:literal; $($field:ident: $kind:ty => $description:literal),* $(,)?) => {
@@ -22,7 +26,7 @@ macro_rules! options {
 /// 不支持频道或以商业账户名义发送的消息。空键盘、空行和无效按钮
 /// 在显式请求的编码阶段报错；移除键盘应使用 [`ReplyKeyboardRemove`]。
 /// 官方文档：<https://core.telegram.org/bots/api#replykeyboardmarkup>。
-#[derive(Debug, Default, Serialize)]
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
 pub struct ReplyKeyboardMarkup {
     #[serde(serialize_with = "serialize_keyboard")]
     keyboard: Vec<Vec<KeyboardButton>>,
@@ -85,7 +89,7 @@ impl ReplyKeyboardMarkup {
 /// 普通按钮发送文字消息；联系方式、位置、投票、Mini App、用户和聊天选择
 /// 等特殊按钮仅在私聊中可用，客户端与服务端决定是否允许。
 /// 官方文档：<https://core.telegram.org/bots/api#keyboardbutton>。
-#[derive(Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct KeyboardButton {
     text: String,
     action: KeyboardAction,
@@ -93,7 +97,7 @@ pub struct KeyboardButton {
     style: Option<KeyboardButtonStyle>,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug, PartialEq)]
 enum KeyboardAction {
     Text,
     Contact,
@@ -258,25 +262,10 @@ impl Serialize for KeyboardButton {
                     serde_json::to_value(request).map_err(SerializerType::Error::custom)?,
                 ))
             }
-            KeyboardAction::Chat(request) => {
-                if request
-                    .user_administrator_rights
-                    .as_ref()
-                    .is_some_and(|value| !value.is_object())
-                    || request
-                        .bot_administrator_rights
-                        .as_ref()
-                        .is_some_and(|value| !value.is_object())
-                {
-                    return Err(SerializerType::Error::custom(
-                        "请求聊天的管理员权限必须为官方 ChatAdministratorRights JSON 对象",
-                    ));
-                }
-                Some((
-                    "request_chat",
-                    serde_json::to_value(request).map_err(SerializerType::Error::custom)?,
-                ))
-            }
+            KeyboardAction::Chat(request) => Some((
+                "request_chat",
+                serde_json::to_value(request).map_err(SerializerType::Error::custom)?,
+            )),
             KeyboardAction::ManagedBot(request) => Some((
                 "request_managed_bot",
                 serde_json::to_value(request).map_err(SerializerType::Error::custom)?,
@@ -293,7 +282,7 @@ impl Serialize for KeyboardButton {
 
 /// 回复键盘的官方按钮样式。
 /// 官方文档：<https://core.telegram.org/bots/api#keyboardbutton>。
-#[derive(Clone, Copy, Debug, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum KeyboardButtonStyle {
     /// 红色。
@@ -306,10 +295,10 @@ pub enum KeyboardButtonStyle {
 
 /// 限制用户通过回复键盘创建的投票类型。
 /// 官方文档：<https://core.telegram.org/bots/api#keyboardbuttonpolltype>。
-#[derive(Clone, Copy, Debug, Default, Serialize)]
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
 pub struct KeyboardButtonPollType {
     #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
-    kind: Option<&'static str>,
+    kind: Option<String>,
 }
 
 impl KeyboardButtonPollType {
@@ -323,20 +312,22 @@ impl KeyboardButtonPollType {
     /// 官方文档：<https://core.telegram.org/bots/api#keyboardbuttonpolltype>。
     pub fn regular() -> Self {
         Self {
-            kind: Some("regular"),
+            kind: Some("regular".into()),
         }
     }
 
     /// 只允许测验投票。
     /// 官方文档：<https://core.telegram.org/bots/api#keyboardbuttonpolltype>。
     pub fn quiz() -> Self {
-        Self { kind: Some("quiz") }
+        Self {
+            kind: Some("quiz".into()),
+        }
     }
 }
 
 /// 请求分享用户的筛选与返回字段。
 /// 官方文档：<https://core.telegram.org/bots/api#keyboardbuttonrequestusers>。
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub struct KeyboardButtonRequestUsers {
     request_id: i32,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -378,9 +369,9 @@ impl KeyboardButtonRequestUsers {
     }
 }
 
-/// 请求分享聊天的条件；管理员权限暂使用官方 JSON 对象表达。
+/// 请求分享聊天的条件；管理员权限使用统一的 ChatAdministratorRights 模型。
 /// 官方文档：<https://core.telegram.org/bots/api#keyboardbuttonrequestchat>。
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub struct KeyboardButtonRequestChat {
     request_id: i32,
     chat_is_channel: bool,
@@ -391,9 +382,9 @@ pub struct KeyboardButtonRequestChat {
     #[serde(skip_serializing_if = "Option::is_none")]
     chat_is_created: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    user_administrator_rights: Option<Value>,
+    user_administrator_rights: Option<ChatAdministratorRights>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    bot_administrator_rights: Option<Value>,
+    bot_administrator_rights: Option<ChatAdministratorRights>,
     #[serde(skip_serializing_if = "Option::is_none")]
     bot_is_member: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -427,8 +418,8 @@ impl KeyboardButtonRequestChat {
         chat_is_forum: bool => "是否要求论坛群组。",
         chat_has_username: bool => "是否要求公开用户名。",
         chat_is_created: bool => "是否要求用户拥有该聊天。",
-        user_administrator_rights: Value => "设置官方 ChatAdministratorRights 对象，须包含机器人要求权限的超集；权限关系由 Telegram 校验。",
-        bot_administrator_rights: Value => "设置官方 ChatAdministratorRights 对象，须为用户权限要求的子集；权限关系由 Telegram 校验。",
+        user_administrator_rights: ChatAdministratorRights => "设置管理员权限，须包含机器人要求权限的超集；权限关系由 Telegram 校验。",
+        bot_administrator_rights: ChatAdministratorRights => "设置管理员权限，须为用户权限要求的子集；权限关系由 Telegram 校验。",
         bot_is_member: bool => "是否要求机器人已是成员。",
         request_title: bool => "是否请求返回聊天标题。",
         request_username: bool => "是否请求返回聊天用户名。",
@@ -438,7 +429,7 @@ impl KeyboardButtonRequestChat {
 
 /// 请求创建受当前机器人管理的机器人。
 /// 官方文档：<https://core.telegram.org/bots/api#keyboardbuttonrequestmanagedbot>。
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub struct KeyboardButtonRequestManagedBot {
     request_id: i32,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -475,8 +466,9 @@ impl KeyboardButtonRequestManagedBot {
 
 /// 移除自定义回复键盘；不同于 one_time_keyboard 的临时隐藏。
 /// 官方文档：<https://core.telegram.org/bots/api#replykeyboardremove>。
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub struct ReplyKeyboardRemove {
+    #[serde(deserialize_with = "deserialize_true")]
     remove_keyboard: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     selective: Option<bool>,
@@ -505,8 +497,9 @@ impl ReplyKeyboardRemove {
 
 /// 请求客户端打开回复界面，不保存跨消息会话状态。
 /// 官方文档：<https://core.telegram.org/bots/api#forcereply>。
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub struct ForceReply {
+    #[serde(deserialize_with = "deserialize_true")]
     force_reply: bool,
     #[serde(
         skip_serializing_if = "Option::is_none",
@@ -560,6 +553,55 @@ fn serialize_placeholder<SerializerType: Serializer>(
     }
 
     text.serialize(serializer)
+}
+
+fn deserialize_true<'de, D: Deserializer<'de>>(deserializer: D) -> Result<bool, D::Error> {
+    if bool::deserialize(deserializer)? {
+        Ok(true)
+    } else {
+        Err(D::Error::custom("该协议标志必须为 true"))
+    }
+}
+
+impl<'de> Deserialize<'de> for KeyboardButton {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let mut object = serde_json::Map::<String, Value>::deserialize(deserializer)?;
+        let text = take_field::<String, D::Error>(&mut object, "text")?
+            .ok_or_else(|| D::Error::custom("回复键盘按钮缺少文字"))?;
+        let mut actions = Vec::new();
+
+        if take_field::<bool, D::Error>(&mut object, "request_contact")? == Some(true) {
+            actions.push(KeyboardAction::Contact);
+        }
+        if take_field::<bool, D::Error>(&mut object, "request_location")? == Some(true) {
+            actions.push(KeyboardAction::Location);
+        }
+        if let Some(value) = take_field(&mut object, "request_poll")? {
+            actions.push(KeyboardAction::Poll(value));
+        }
+        if let Some(value) = take_field(&mut object, "web_app")? {
+            actions.push(KeyboardAction::WebApp(value));
+        }
+        if let Some(value) = take_field(&mut object, "request_users")? {
+            actions.push(KeyboardAction::Users(value));
+        }
+        if let Some(value) = take_field(&mut object, "request_chat")? {
+            actions.push(KeyboardAction::Chat(value));
+        }
+        if let Some(value) = take_field(&mut object, "request_managed_bot")? {
+            actions.push(KeyboardAction::ManagedBot(value));
+        }
+
+        if actions.len() > 1 {
+            return Err(D::Error::custom("回复键盘按钮不能包含多个操作"));
+        }
+        Ok(Self {
+            text,
+            action: actions.pop().unwrap_or(KeyboardAction::Text),
+            icon_custom_emoji_id: take_field(&mut object, "icon_custom_emoji_id")?,
+            style: take_field(&mut object, "style")?,
+        })
+    }
 }
 
 fn serialize_keyboard<SerializerType: Serializer>(

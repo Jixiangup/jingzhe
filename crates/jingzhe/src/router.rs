@@ -170,19 +170,14 @@ impl<State: Send + Sync + 'static> Bot<State> {
         &self,
         context: Context<State>,
     ) -> std::result::Result<(), HandlerError> {
-        if !self.router.events.is_empty() {
-            let event = serde_json::to_value(context.event()).map_err(|error| Error::Encode {
-                message: self.client.redact(format!("匹配完整协议事件失败：{error}")),
-            })?;
-            for (field, handler) in &self.router.events {
-                if event.get(field).is_some_and(|value| !value.is_null()) {
-                    debug!(
-                        update_id = context.event().update_id,
-                        event_type = field,
-                        "匹配到完整协议事件处理器"
-                    );
-                    return handler(context).await;
-                }
+        for (field, handler) in &self.router.events {
+            if context.event().event_ref(field).is_some() {
+                debug!(
+                    update_id = context.event().update_id,
+                    event_type = field,
+                    "匹配到类型化事件处理器"
+                );
+                return handler(context).await;
             }
         }
 

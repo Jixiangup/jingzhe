@@ -2,44 +2,42 @@
 
 use std::{env, path::Path};
 
-use jingzhe::{Bot, Context, api};
+use jingzhe::*;
 
 #[path = "get_me/config.rs"]
 mod config;
 
-async fn message(context: Context, message: api::Message) -> jingzhe::Result<()> {
+async fn message(context: Context, message: Message) -> jingzhe::Result<()> {
     let chat_id = message.chat.id;
     match message.text.as_deref() {
         Some("/rich") => {
-            let paragraph = api::InputRichBlockParagraph::new(api::RichTextBold::new(
-                "惊蛰 Bot API 10.5".to_owned(),
-            ));
-            let content = api::InputRichMessage::new().blocks(vec![paragraph.into()]);
+            let paragraph =
+                InputRichBlockParagraph::new(RichTextBold::new("惊蛰 Bot API 10.5".to_owned()));
+            let content = InputRichMessage::new().blocks(vec![paragraph.into()]);
             context
-                .request(api::SendRichMessage::new(content).chat_id(chat_id))
+                .request(SendRichMessage::new(chat_id, content))
                 .await?;
         }
         Some("/widget") => {
             context
-                .request(api::SendWidget::new(chat_id, "<p>惊蛰 Widget</p>"))
+                .request(SendWidget::new(chat_id, "<p>惊蛰 Widget</p>"))
                 .await?;
         }
         _ => {
             context
-                .request(api::SendMessage::new("/rich 发送富消息；/widget 发送 Widget。Inline Mode 需先在 BotFather 中启用。")
-                    .chat_id(chat_id)
-                    .link_preview_options(api::LinkPreviewOptions::new().is_disabled(true)))
+                .request(SendMessage::new(chat_id, "/rich 发送富消息；/widget 发送 Widget。Inline Mode 需先在 BotFather 中启用。")
+                    .link_preview_options(LinkPreviewOptions::new().is_disabled(true)))
                 .await?;
         }
     }
     Ok(())
 }
 
-async fn inline_query(context: Context, query: api::InlineQuery) -> jingzhe::Result<()> {
-    let content = api::InputTextMessageContent::new(query.query);
-    let result = api::InlineQueryResultArticle::new("query-result", "发送查询文字", content);
+async fn inline_query(context: Context, query: InlineQuery) -> jingzhe::Result<()> {
+    let content = InputTextMessageContent::new(query.query);
+    let result = InlineQueryResultArticle::new("query-result", "发送查询文字", content);
     context
-        .request(api::AnswerInlineQuery::new(query.id, vec![result.into()]).cache_time(0))
+        .request(AnswerInlineQuery::new(query.id, vec![result.into()]).cache_time(0))
         .await?;
     Ok(())
 }

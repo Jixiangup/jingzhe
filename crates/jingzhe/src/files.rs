@@ -2,12 +2,12 @@ use std::{fmt, path::PathBuf, sync::Arc};
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-/// Download metadata shared by the ergonomic and complete protocol models.
+/// 下载所需的文件路径与大小。
 pub trait DownloadFile {
-    /// The relative path returned by getFile, if available.
+    /// getFile 返回的相对下载路径。
     fn download_path(&self) -> Option<&str>;
 
-    /// The advertised file size, if available.
+    /// 服务端声明的文件大小（字节）。
     fn download_size(&self) -> Option<u64>;
 }
 
@@ -17,15 +17,6 @@ impl DownloadFile for crate::File {
     }
     fn download_size(&self) -> Option<u64> {
         self.file_size
-    }
-}
-
-impl DownloadFile for crate::api::File {
-    fn download_path(&self) -> Option<&str> {
-        self.file_path.as_deref()
-    }
-    fn download_size(&self) -> Option<u64> {
-        self.file_size.and_then(|size| u64::try_from(size).ok())
     }
 }
 
@@ -48,10 +39,10 @@ pub enum InputFile {
     Path(PathBuf),
 }
 
-/// A local file attached at a JSON pointer in a multipart request.
+/// 绑定到 multipart 请求参数的本地文件。
 ///
-/// Custom requests can return these from [`crate::Request::attachments`].
-/// The pointer identifies the string that will become an `attach://` reference.
+/// 自定义请求可通过 [`crate::Request::attachments`] 返回附件。
+/// JSON pointer 指向将被替换为 `attach://` 引用的字符串字段。
 #[derive(Debug)]
 pub struct Attachment<'a> {
     pub(crate) pointer: Option<String>,
@@ -59,7 +50,7 @@ pub struct Attachment<'a> {
 }
 
 impl<'a> Attachment<'a> {
-    /// Attach a local file at an RFC 6901 JSON pointer, for example `/media/0/media`.
+    /// 将文件绑定到 RFC 6901 JSON pointer，例如 `/media/0/media`。
     pub fn at(pointer: impl Into<String>, file: &'a InputFile) -> Self {
         Self {
             pointer: Some(pointer.into()),
@@ -155,6 +146,40 @@ impl fmt::Debug for InputFile {
                 .debug_struct("InputFile::Bytes")
                 .field("size", &data.len())
                 .finish_non_exhaustive(),
+        }
+    }
+}
+
+pub(crate) trait CollectAttachments {
+    fn collect<'a>(&'a self, pointer: &str, attachments: &mut Vec<Attachment<'a>>);
+}
+
+impl<Value: CollectAttachments> CollectAttachments for Option<Value> {
+    fn collect<'a>(&'a self, pointer: &str, attachments: &mut Vec<Attachment<'a>>) {
+        if let Some(value) = self {
+            value.collect(pointer, attachments);
+        }
+    }
+}
+
+impl<Value: CollectAttachments> CollectAttachments for Vec<Value> {
+    fn collect<'a>(&'a self, pointer: &str, attachments: &mut Vec<Attachment<'a>>) {
+        for (index, value) in self.iter().enumerate() {
+            value.collect(&format!("{pointer}/{index}"), attachments);
+        }
+    }
+}
+
+impl<Value: CollectAttachments> CollectAttachments for Box<Value> {
+    fn collect<'a>(&'a self, pointer: &str, attachments: &mut Vec<Attachment<'a>>) {
+        self.as_ref().collect(pointer, attachments);
+    }
+}
+
+impl CollectAttachments for InputFile {
+    fn collect<'a>(&'a self, pointer: &str, attachments: &mut Vec<Attachment<'a>>) {
+        if self.is_upload() {
+            attachments.push(Attachment::at(pointer, self));
         }
     }
 }

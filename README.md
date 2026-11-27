@@ -4,7 +4,7 @@
 
 以 `Bot` 为统一入口：既能单独请求 API，也能逐个注册命令、共享状态、处理消息和类型化回调，并通过长轮询或可选 Axum Webhook 接收更新。
 
-当前针对 **Bot API 10.5**，于 **2026 年 11 月 27 日**核对[官方文档](https://core.telegram.org/bots/api)及[更新日志](https://core.telegram.org/bots/api-changelog)。`jingzhe::api` 完整建模 **194 个方法、997 个参数、426 个类型和 1992 个字段**，包括富消息、Widgets、临时消息、支付、论坛、商业账户等。根命名空间保留已有 18 个便捷请求和常用模型。完整清单见[协议覆盖表](protocol/COVERAGE.md)，用法及限制见[主 crate README](crates/jingzhe/README.md#完整-bot-api-105)。
+当前针对 **Bot API 10.5**。请求、数据模型和事件处理统一从 `jingzhe` 根命名空间导出，按消息、媒体、群组、支付、商业账户、富消息等领域维护 Rust 实现。没有外部协议 schema、爬取脚本或构建期代码生成。字段和方法的语义直接链接到 [Telegram 官方文档](https://core.telegram.org/bots/api)，维护方式及调用示例见[主 crate README](crates/jingzhe/README.md)。
 
 ## 运行示例
 
@@ -103,8 +103,6 @@ NO_PROXY=localhost,127.0.0.1
 所有测试位于所属 crate 的 `tests/`，使用本地模拟服务、虚构 Update 和 Token，包括宏的真实编译通过与编译失败测试，无需真实 Telegram 凭据。
 
 ```sh
-python3 tools/generate_bot_api.py --check
-python3 tools/verify_bot_api.py
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --all-features -- -D warnings
 cargo test --workspace --all-features
@@ -112,4 +110,4 @@ cargo test --workspace --no-default-features
 RUSTDOCFLAGS='-D warnings' cargo doc --workspace --all-features --no-deps
 ```
 
-目前未执行真实 Telegram 服务的端到端验证。协议覆盖包含全部官方方法及类型，线上权限、额度、支付资格和客户端兼容仍需真实环境验证。多步会话、数据库、持久化队列、业务幂等与发送调度由应用负责。
+目前未执行真实 Telegram 服务的端到端验证。接口及数据类型的回归测试使用本地服务，线上权限、额度、支付资格和客户端兼容仍需真实环境验证。多步会话、数据库、持久化队列、业务幂等与发送调度由应用负责。

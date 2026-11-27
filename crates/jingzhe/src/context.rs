@@ -34,25 +34,6 @@ impl<State> Context<State> {
         &self.update
     }
 
-    /// Decode the current update using every Bot API 10.5 field and event type.
-    /// Unknown fields retained by the ergonomic model are included in this conversion.
-    /// Official documentation: <https://core.telegram.org/bots/api#update>.
-    ///
-    /// # Errors
-    /// Returns a contextual decoding error if a known protocol field has an invalid shape.
-    pub fn api_event(&self) -> Result<crate::api::Update> {
-        let value = serde_json::to_value(self.event()).map_err(|error| Error::Encode {
-            message: self
-                .client
-                .redact(format!("编码当前更新以读取完整 Bot API 类型失败：{error}")),
-        })?;
-        serde_json::from_value(value).map_err(|error| Error::Decode {
-            message: self.client.redact(format!(
-                "解析当前更新的 Bot API 10.5 字段失败，请检查事件字段和协议版本：{error}"
-            )),
-        })
-    }
-
     /// 返回当前事件关联的消息；没有消息时返回 None。
     pub fn message(&self) -> Option<&Message> {
         self.update

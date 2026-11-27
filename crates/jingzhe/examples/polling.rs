@@ -57,12 +57,8 @@ async fn handle_message(context: Context<AppState>) -> anyhow::Result<()> {
             "回复键盘文字按钮会发送普通消息；联系方式和位置会发送对应消息字段。".into()
         }
         Some(text) => format!("收到文字消息：{text}"),
-        None if message.extra.contains_key("contact") => {
-            "收到联系方式，请由业务校验并处理。".into()
-        }
-        None if message.extra.contains_key("location") => {
-            "收到位置信息，请由业务校验并处理。".into()
-        }
+        None if message.contact.is_some() => "收到联系方式，请由业务校验并处理。".into(),
+        None if message.location.is_some() => "收到位置信息，请由业务校验并处理。".into(),
         None => "收到一条未被命令消费的新消息。".into(),
     };
 

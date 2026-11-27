@@ -1,13 +1,11 @@
+use crate::files::CollectAttachments;
+use crate::{Attachment, Error, InputFile, Method, Request, Result, Update, WebhookInfo};
+use serde::{Deserialize, Serialize};
 use std::time::Duration;
-
-use serde::Serialize;
-
-use super::{Method, Request};
-use crate::{BotCommand, Error, Result, Update, WebAppInfo, WebhookInfo};
 
 /// 长轮询请求，默认不确认或删除任何待处理更新。
 /// 官方文档：<https://core.telegram.org/bots/api#getupdates>。
-#[derive(Clone, Debug, Default, Serialize)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
 pub struct GetUpdates {
     #[serde(skip_serializing_if = "Option::is_none")]
     offset: Option<i64>,
@@ -65,7 +63,7 @@ impl Request for GetUpdates {
 
 /// 设置 Webhook；默认保留待处理更新。
 /// 官方文档：<https://core.telegram.org/bots/api#setwebhook>。
-#[derive(Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
 pub struct SetWebhook {
     url: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -76,6 +74,12 @@ pub struct SetWebhook {
     max_connections: Option<u16>,
     #[serde(skip_serializing_if = "Option::is_none")]
     allowed_updates: Option<Vec<String>>,
+    /// Webhook 使用的公钥证书文件。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    certificate: Option<InputFile>,
+    /// IP地址。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ip_address: Option<String>,
 }
 
 impl std::fmt::Debug for SetWebhook {
@@ -89,10 +93,13 @@ impl std::fmt::Debug for SetWebhook {
 }
 
 impl SetWebhook {
-    /// 指定公开 HTTPS URL；自签名证书上传暂未内置。
+    /// 指定公开 HTTPS URL；公钥证书可通过 certificate 设置。
     /// 官方文档：<https://core.telegram.org/bots/api#setwebhook>。
     pub fn new(url: impl Into<String>) -> Self {
         Self {
+            certificate: None,
+            ip_address: None,
+
             url: url.into(),
             secret_token: None,
             drop_pending_updates: None,
@@ -138,6 +145,12 @@ impl SetWebhook {
 }
 
 impl Request for SetWebhook {
+    fn attachments(&self) -> Vec<Attachment<'_>> {
+        let mut attachments = Vec::new();
+        self.certificate.collect("/certificate", &mut attachments);
+        attachments
+    }
+
     type Response = bool;
     const METHOD: Method = Method::SetWebhook;
     fn validate(&self) -> Result<()> {
@@ -147,7 +160,7 @@ impl Request for SetWebhook {
 
 /// 删除 Webhook，默认保留待处理更新。
 /// 官方文档：<https://core.telegram.org/bots/api#deletewebhook>。
-#[derive(Clone, Debug, Default, Serialize)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
 pub struct DeleteWebhook {
     #[serde(skip_serializing_if = "Option::is_none")]
     drop_pending_updates: Option<bool>,
@@ -170,143 +183,6 @@ impl Request for DeleteWebhook {
     const METHOD: Method = Method::DeleteWebhook;
 }
 
-macro_rules! empty_request {
-    ($name:ident, $response:ty, $link:literal) => {
-        #[doc = concat!("无参数的 `", stringify!($name), "` 请求。\n\n官方文档：<", $link, ">。")]
-        #[derive(Clone, Copy, Debug, Default, Serialize)]
-        pub struct $name {}
-
-        impl $name {
-            #[doc = concat!("创建无参数请求，不产生网络操作。\n\n官方文档：<", $link, ">。")]
-            pub const fn new() -> Self {
-                Self {}
-            }
-        }
-
-        impl Request for $name {
-            type Response = $response;
-            const METHOD: Method = Method::$name;
-        }
-    };
-}
-
-empty_request!(
-    GetWebhookInfo,
-    WebhookInfo,
-    "https://core.telegram.org/bots/api#getwebhookinfo"
-);
-empty_request!(
-    GetMyCommands,
-    Vec<BotCommand>,
-    "https://core.telegram.org/bots/api#getmycommands"
-);
-empty_request!(
-    DeleteMyCommands,
-    bool,
-    "https://core.telegram.org/bots/api#deletemycommands"
-);
-
-/// 显式发布默认作用域的命令菜单。
-/// 官方文档：<https://core.telegram.org/bots/api#setmycommands>。
-#[derive(Clone, Debug, Serialize)]
-pub struct SetMyCommands {
-    commands: Vec<BotCommand>,
-}
-
-impl SetMyCommands {
-    /// 指定命令列表，最多 100 项。
-    /// 官方文档：<https://core.telegram.org/bots/api#setmycommands>。
-    pub fn new(commands: impl IntoIterator<Item = BotCommand>) -> Self {
-        Self {
-            commands: commands.into_iter().collect(),
-        }
-    }
-}
-
-impl Request for SetMyCommands {
-    type Response = bool;
-    const METHOD: Method = Method::SetMyCommands;
-
-    fn validate(&self) -> Result<()> {
-        if self.commands.len() > 100 {
-            return Err(Error::InvalidParameter {
-                message: "命令菜单最多 100 项",
-            });
-        }
-        let mut names = std::collections::HashSet::new();
-
-        for command in &self.commands {
-            if !valid_command_name(&command.command)
-                || !(1..=256).contains(&command.description.chars().count())
-                || !names.insert(&command.command)
-            {
-                return Err(Error::InvalidParameter {
-                    message: "命令名须为 1–32 个小写字母、数字或下划线且不能重复，说明须为 1–256 个字符",
-                });
-            }
-        }
-        Ok(())
-    }
-}
-
-/// 聊天菜单按钮。
-/// 官方文档：<https://core.telegram.org/bots/api#menubutton>。
-#[derive(Clone, Debug, Serialize)]
-#[serde(tag = "type", rename_all = "snake_case")]
-pub enum MenuButton {
-    /// 展示命令列表。
-    Commands,
-    /// 启动 Mini App。
-    WebApp {
-        /// 菜单文字。
-        text: String,
-        /// Mini App 地址。
-        web_app: WebAppInfo,
-    },
-    /// 使用默认菜单。
-    Default,
-}
-
-/// 设置私聊或默认菜单按钮。
-/// 官方文档：<https://core.telegram.org/bots/api#setchatmenubutton>。
-#[derive(Clone, Debug, Serialize)]
-pub struct SetChatMenuButton {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    chat_id: Option<i64>,
-    menu_button: MenuButton,
-}
-
-impl SetChatMenuButton {
-    /// 指定菜单按钮，默认修改全局默认菜单。
-    /// 官方文档：<https://core.telegram.org/bots/api#setchatmenubutton>。
-    pub fn new(menu_button: MenuButton) -> Self {
-        Self {
-            chat_id: None,
-            menu_button,
-        }
-    }
-
-    setters! { "https://core.telegram.org/bots/api#setchatmenubutton";
-        chat_id: i64 => "指定私聊 ID。"
-    }
-}
-
-impl Request for SetChatMenuButton {
-    type Response = bool;
-    const METHOD: Method = Method::SetChatMenuButton;
-
-    fn validate(&self) -> Result<()> {
-        if let MenuButton::WebApp { web_app, .. } = &self.menu_button
-            && !web_app.url.starts_with("https://")
-        {
-            return Err(Error::InvalidParameter {
-                message: "Mini App 菜单 URL 必须使用 HTTPS",
-            });
-        }
-        Ok(())
-    }
-}
-
 pub(crate) fn valid_command_name(name: &str) -> bool {
     (1..=32).contains(&name.len())
         && name
@@ -325,4 +201,46 @@ pub(crate) fn validate_secret(secret: &str) -> Result<()> {
         });
     }
     Ok(())
+}
+
+impl SetWebhook {
+    /// 设置Webhook 使用的公钥证书文件。
+    /// 官方文档：<https://core.telegram.org/bots/api#setwebhook>。
+    pub fn certificate(mut self, value: impl Into<InputFile>) -> Self {
+        self.certificate = Some(value.into());
+        self
+    }
+
+    /// 设置IP地址。
+    /// 官方文档：<https://core.telegram.org/bots/api#setwebhook>。
+    pub fn ip_address(mut self, value: impl Into<String>) -> Self {
+        self.ip_address = Some(value.into());
+        self
+    }
+}
+
+/// 获取Webhook信息请求。
+/// 官方文档：<https://core.telegram.org/bots/api#getwebhookinfo>。
+#[derive(Clone, Serialize, Deserialize, Default)]
+pub struct GetWebhookInfo {}
+
+impl std::fmt::Debug for GetWebhookInfo {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("GetWebhookInfo")
+            .finish_non_exhaustive()
+    }
+}
+
+impl GetWebhookInfo {
+    /// 创建请求，构造时不读取文件或访问网络。
+    /// 官方文档：<https://core.telegram.org/bots/api#getwebhookinfo>。
+    pub fn new() -> Self {
+        Self {}
+    }
+}
+
+impl Request for GetWebhookInfo {
+    type Response = WebhookInfo;
+    const METHOD: Method = Method::GetWebhookInfo;
 }

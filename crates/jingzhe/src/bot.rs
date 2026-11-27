@@ -1,6 +1,5 @@
 use std::{collections::HashSet, future::Future, sync::Arc, time::Duration};
 
-use serde::de::DeserializeOwned;
 use tokio::{io::AsyncWrite, sync::OnceCell};
 
 use crate::{
@@ -169,20 +168,20 @@ impl<State: Send + Sync + 'static> Bot<State> {
         self.client.download(file).await
     }
 
-    /// Configure per-file upload and download limits in bytes; does not perform I/O.
+    /// 配置每个文件上传与下载的字节上限，不执行网络操作。
     ///
-    /// # Errors
-    /// Returns an error if the limits are zero or cannot be represented safely.
+    /// # 错误
+    /// 上限为零或超出可安全表示的范围时返回参数错误。
     pub fn file_limits(mut self, upload: usize, download: usize) -> Result<Self> {
         self.client = Arc::new(self.client.as_ref().clone().file_limits(upload, download)?);
         Ok(self)
     }
 
-    /// Stream a getFile result into a caller-owned asynchronous destination.
-    /// Official documentation: <https://core.telegram.org/bots/api#getfile>.
+    /// 将 getFile 返回的文件分块写入调用方提供的异步目标。
+    /// 官方文档： <https://core.telegram.org/bots/api#getfile>.
     ///
-    /// # Errors
-    /// Propagates metadata, size, transfer and destination errors; output may be partial.
+    /// # 错误
+    /// 传播元数据、大小、传输及目标写入错误；失败时目标可能包含部分内容。
     pub async fn download_to<Writer: AsyncWrite + Unpin>(
         &self,
         file: &(impl DownloadFile + ?Sized),
@@ -340,19 +339,19 @@ impl<State: Send + Sync + 'static> Bot<State> {
         self
     }
 
-    /// Register a typed handler for a named Update field, such as `inline_query`.
+    /// 为指定 Update 字段注册类型化处理器，例如 `inline_query`。
     ///
-    /// Explicit event routes run before command, message and callback routes.
-    /// Use the corresponding [`crate::api`] type as Event. Duplicate field routes
-    /// are rejected by validate; constructors and registration perform no I/O.
-    /// Official documentation: <https://core.telegram.org/bots/api#update>.
+    /// 显式事件处理器优先于命令、普通消息及回调路由。
+    /// Event 应使用该 Update 字段对应的模型类型。重复注册同一字段
+    /// 会在 validate 时返回错误；注册过程不执行网络操作。
+    /// 官方文档： <https://core.telegram.org/bots/api#update>.
     pub fn on_event<Event, Function, HandlerTask, Failure>(
         mut self,
         field: &'static str,
         handler: Function,
     ) -> Self
     where
-        Event: DeserializeOwned + Send + 'static,
+        Event: Clone + Send + Sync + 'static,
         Function: Fn(Context<State>, Event) -> HandlerTask + Send + Sync + 'static,
         HandlerTask: Future<Output = std::result::Result<(), Failure>> + Send + 'static,
         Failure: Into<HandlerError>,
@@ -371,24 +370,16 @@ impl<State: Send + Sync + 'static> Bot<State> {
         router.events.insert(
             field,
             Arc::new(move |context| {
-                let event = serde_json::to_value(context.event())
-                    .map_err(|error| Error::Encode {
-                        message: context
-                            .client
-                            .redact(format!("编码类型化事件失败：{error}")),
-                    })
-                    .and_then(|mut value| {
-                        let event = value
-                            .get_mut(field)
-                            .ok_or(Error::InvalidParameter {
-                                message: "当前 Update 缺少所注册的事件字段",
-                            })?
-                            .take();
-                        serde_json::from_value(event).map_err(|error| Error::Decode {
-                            message: context.client.redact(format!(
-                                "解析 {field} 事件失败，请使用对应的 jingzhe::api 类型：{error}"
-                            )),
-                        })
+                let event = context
+                    .event()
+                    .event_ref(field)
+                    .and_then(|event| event.downcast_ref::<Event>())
+                    .cloned()
+                    .ok_or_else(|| Error::Operation {
+                        operation: "提取类型化事件",
+                        message: format!(
+                            "{field} 的事件类型不匹配，请使用该 Update 字段对应的类型"
+                        ),
                     });
                 match event {
                     Ok(event) => {
@@ -400,36 +391,6 @@ impl<State: Send + Sync + 'static> Bot<State> {
             }),
         );
         self
-    }
-
-    /// Process a fully typed Bot API 10.5 update using the existing routing runtime.
-    /// Official documentation: <https://core.telegram.org/bots/api#update>.
-    ///
-    /// # Errors
-    /// Conversion and handler failures retain the original update ID and propagate.
-    pub async fn process_api_update(
-        &self,
-        update: crate::api::Update,
-    ) -> std::result::Result<(), HandlerFailure> {
-        let update_id = update.update_id;
-        let event = serde_json::to_value(update)
-            .map_err(|error| Error::Encode {
-                message: self.client.redact(format!("编码完整协议更新失败：{error}")),
-            })
-            .and_then(|value| {
-                serde_json::from_value(value).map_err(|error| Error::Decode {
-                    message: self
-                        .client
-                        .redact(format!("转换完整协议更新到处理器失败：{error}")),
-                })
-            });
-        match event {
-            Ok(update) => self.process_update(update).await,
-            Err(error) => Err(HandlerFailure {
-                update_id,
-                source: Arc::new(error),
-            }),
-        }
     }
 
     /// 本地校验处理器注册及重复命令，不联网。
@@ -465,12 +426,12 @@ impl<State: Send + Sync + 'static> Bot<State> {
     /// 本地校验、网络或 Telegram API 失败时返回错误。
     pub async fn publish_commands(&self) -> Result<bool> {
         self.validate()?;
-        self.request(SetMyCommands::new(self.router.commands.iter().map(
-            |command| BotCommand {
-                command: command.name.into(),
-                description: command.description.into(),
-            },
-        )))
+        self.request(SetMyCommands::new(
+            self.router
+                .commands
+                .iter()
+                .map(|command| BotCommand::new(command.name, command.description)),
+        ))
         .await
     }
 

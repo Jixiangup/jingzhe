@@ -2,7 +2,7 @@
 
 `jingzhe` 提供 Telegram API 通信、命令声明、共享状态、消息和回调路由、长轮询及可选的 Axum Webhook。入口为 `src/jingzhe.rs`。
 
-官方 API 文档：[https://core.telegram.org/bots/api](https://core.telegram.org/bots/api)。于 **2026 年 11 月 27 日**核对[更新日志](https://core.telegram.org/bots/api-changelog)，`jingzhe::api` 完整建模 **Bot API 10.5 的 194 个方法、997 个参数和 426 个类型（1992 个字段）**。根命名空间保留已有便捷请求和常用模型。
+官方 API 文档：[https://core.telegram.org/bots/api](https://core.telegram.org/bots/api)。当前基于 **Bot API 10.5**，每个方法和类型的 Rust 文档都包含对应的官方链接。请求与模型由 Rust 源码直接维护，不依赖派生 JSON、抓取工具或生成器。
 
 ## API 请求
 
@@ -32,58 +32,50 @@ async fn main() -> anyhow::Result<()> {
 
 扩展未来新增方法时，实现 `Request`，声明 `Response` 和 `Method::Custom("方法名")`，复用 JSON、多文件 multipart、超时、错误处理和日志。内置方法统一使用 `Method` 枚举。自定义方法名必须非空且只含 ASCII 字母和数字；本地上传文件通过 `Attachment::at` 和 `Request::attachments` 绑定到 JSON pointer，旧的单文件 `upload` 扩展仍可使用。
 
-### 完整 Bot API 10.5
+### 统一的请求与模型
 
-完整方法、对象和联合类型使用 `jingzhe::api`。每个请求的 `new(...)` 接受官方表格中的必填参数，可选参数通过同名方法设置；不增加额外 JSON 标签。10.5 中部分发送接口允许临时回调回复，因此 `chat_id` 是可选参数，使用 `.chat_id(...)` 设置。
+所有请求和模型直接从 `jingzhe` 导入。发送消息统一使用聊天目标在前的构造方式，例如 `SendMessage::new(chat_id, text)`、`SendVideo::new(chat_id, video)` 和 `SendRichMessage::new(chat_id, rich_message)`；可选参数通过同名设置方法补充。格式参数统一使用 `ParseMode`。成功结果统一返回同一套 `Message`、`File`、`User` 等模型，返回 true 的方法使用 `bool`。
 
 ```rust
-use jingzhe::{Bot, InputFile, api};
+use jingzhe::{Bot, InputFile, LinkPreviewOptions, ParseMode, SendMessage, SendVideo};
 
 async fn send(bot: &Bot, chat_id: i64) -> jingzhe::Result<()> {
-    bot.request(
-        api::SendMessage::new("完整协议入口")
-            .chat_id(chat_id)
-            .link_preview_options(api::LinkPreviewOptions::new().is_disabled(true)),
-    ).await?;
+    bot.request(SendMessage::new(chat_id, "<b>惊蛰</b>")
+        .parse_mode(ParseMode::Html)
+        .link_preview_options(LinkPreviewOptions::new().is_disabled(true))).await?;
 
-    bot.request(
-        api::SendVideo::new(InputFile::path("video.mp4"))
-            .chat_id(chat_id)
-            .thumbnail(InputFile::path("thumbnail.jpg"))
-            .supports_streaming(true),
-    ).await?;
-
-    bot.request(api::EditMessageReplyMarkup::new().chat_id(chat_id).message_id(7)
-        .reply_markup(api::InlineKeyboardMarkup::new(Vec::new()))).await?;
+    bot.request(SendVideo::new(chat_id, InputFile::path("video.mp4"))
+        .thumbnail(InputFile::path("thumbnail.jpg"))
+        .supports_streaming(true)).await?;
     Ok(())
 }
 ```
 
-完整入口包括转发/复制/批量删除、全部媒体和相册、贴纸、投票、群组成员与权限、邀请链接、论坛话题、Inline Mode、Mini App、支付/Stars/订阅、商业账户、礼物、故事、游戏、Passport、富消息、Widgets、临时消息和机器人资料/设置。命令作用域及语言、Webhook 证书及 IP、完整消息参数均已建模。所有字段和方法保留官方文档链接，逐项清单见 [`protocol/COVERAGE.md`](../../protocol/COVERAGE.md)。
+临时回调回复使用 `SendMessage::ephemeral(text, parameters)`；其他支持临时消息的发送请求使用 `ephemeral(parameters, ...)`，无需构造虚假的聊天 ID。编辑普通消息使用现有的 `EditMessageText::new(chat_id, message_id, text)`，编辑内联消息使用 `EditMessageText::inline(inline_message_id, text)`；`.rich_message(...)` 会用富消息替换普通文本。
 
-已知固定的 `type`、`status`、`source` 和必为 true 的标志由类型固定；`api::True` 表示只能为 true 的结果或字段。联合类型接受具体对象的 `.into()`；嵌套对象使用 Box 控制异步线程栈大小，构造器和设置方法仍直接接受原对象。未知对象字段保存在 `extra`，枚举只接受本版本已知的分支。`InputFile` 保留本地文件到实际请求时才读取，序列化后的 `attach://` 引用不包含文件字节。
+`InlineKeyboard` 和 `InlineButton` 是唯一的内联键盘模型。内联和回复键盘都支持请求编码、响应解码及常用设置；按钮的操作类型由互斥构造器选择。`ReplyMarkup` 接受四种键盘/回复界面，修改消息按钮的接口仍只接受 `InlineKeyboard`。管理员权限统一使用 `ChatAdministratorRights`，不再接收原始 JSON。`AnswerWebAppQuery` 和 `AnswerInlineQuery` 接受同一个 `InlineQueryResult` 联合类型。
 
-构造器负责协议结构，Telegram 负责权限、资格、业务约束和互斥/条件必填参数等服务端校验。完整入口不承诺把所有官方自然语言约束都转为本地校验。根命名空间的便捷请求继续提供已有本地校验和返回类型，两个入口共用客户端。
+构造和注册过程不执行网络操作。构造器保证接口形状；本地校验会拒绝空文本、无效 URL、超限说明、重复命令、错误键盘或无效相册等请求，Telegram 继续校验账户权限、资格以及接口的其他业务约束。详细限制以方法链接的官方文档为准。
 
-### 完整事件类型
+### 类型化事件
 
-`.on_event("inline_query", ...)` 可以为任意 Update 事件字段注册类型化处理器。显式事件路由优先于命令、普通消息和按钮回调路由；同一字段只能注册一次。使用 `.on_event("message", ...)` 会接管新消息，包括其中的命令。
+`Context::event()` 直接返回完整的 `Update`，无需转换到另一套协议模型。`Bot::process_update` 同时供长轮询、Webhook 和外部 HTTP 服务使用。
 
 ```rust
-use jingzhe::{Bot, Context, api};
+use jingzhe::{AnswerInlineQuery, Bot, Context, InlineQuery, InlineQueryResultArticle, InputTextMessageContent};
 
 fn inline_bot(token: String) -> jingzhe::Result<Bot> {
-    Ok(Bot::new(token)?.on_event("inline_query", |context: Context, query: api::InlineQuery| async move {
-        let article = api::InlineQueryResultArticle::new(
-            "result-1", "回复", api::InputTextMessageContent::new(query.query),
-        );
-        context.request(api::AnswerInlineQuery::new(query.id, vec![article.into()])).await?;
+    Ok(Bot::new(token)?.on_event("inline_query", |context: Context, query: InlineQuery| async move {
+        let result = InlineQueryResultArticle::new("result-1", "回复", InputTextMessageContent::new(query.query));
+        context.request(AnswerInlineQuery::new(query.id, vec![result.into()])).await?;
         Ok::<_, jingzhe::Error>(())
     }))
 }
 ```
 
-其他处理器可通过 `context.api_event()?` 读取完整 `api::Update`。外部服务已经解析完整模型时，可使用 `bot.process_api_update(update).await`。旧 `Update` 和 Message 的 `extra` 仍保留未建模字段；长轮询和 Webhook 共用这些事件路由。可运行 `cargo run -p jingzhe --example full_api` 体验完整消息与 Inline Mode；Inline Mode 需在 BotFather 中启用。
+事件路由直接借用并克隆对应字段，不经过 JSON 往返转换。事件类型与字段不匹配时返回包含字段名的错误。显式事件处理器优先于命令、普通消息和回调路由；同一字段只能注册一次。注册 `message` 会接管新消息，包括其中的命令；未知扩展事件可以通过 `serde_json::Value` 接收。
+
+运行 `cargo run -p jingzhe --example full_api` 可体验类型化消息、富消息、Widgets 与 Inline Mode；Inline Mode 需要先在 BotFather 中启用。
 
 ## Context、State 与命令
 
@@ -189,9 +181,9 @@ fn menu(chat_id: i64) -> SendMessage {
 
 `KeyboardButton::new` 和 `.row(["文字"])` 创建文字按钮。特殊按钮使用互斥构造器：`request_contact`、`request_location`、`request_poll`、`web_app`、`request_users`、`request_chat`、`request_managed_bot`；同时支持 `icon_custom_emoji_id` 和 `KeyboardButtonStyle`。投票类型使用 `KeyboardButtonPollType::any()`、`regular()` 或 `quiz()`。
 
-用户、聊天和受管理机器人选择条件分别使用 `KeyboardButtonRequestUsers`、`KeyboardButtonRequestChat`、`KeyboardButtonRequestManagedBot`。聊天管理员权限条件暂使用官方 `ChatAdministratorRights` JSON 对象，字段及权限子集/超集关系由 Telegram 校验，未提供完整类型化权限模型。
+用户、聊天和受管理机器人选择条件分别使用 `KeyboardButtonRequestUsers`、`KeyboardButtonRequestChat`、`KeyboardButtonRequestManagedBot`。聊天管理员权限条件使用 `ChatAdministratorRights`，权限子集/超集关系由 Telegram 校验。
 
-文字按钮发送**普通 Message**，可由 `.on_message(...)` 接收，不触发 `.callback::<Action>(...)`。联系方式、位置、投票及选择结果通过消息或服务事件返回：未建模的 `contact`、`location`、`poll`、`users_shared`、`chat_shared`、`managed_bot_created` 保留在 `Message::extra`；`managed_bot` 保留在 `Update::extra`，可由 `.on_update(...)` 处理。Mini App 的 `web_app_data` 已类型化。返回数据仍需业务校验，不代表用户授权。
+文字按钮发送**普通 Message**，可由 `.on_message(...)` 接收，不触发 `.callback::<Action>(...)`。联系方式、位置、投票及选择结果通过消息或服务事件返回：`contact`、`location`、`poll`、`users_shared`、`chat_shared`、`managed_bot_created` 和 `Update::managed_bot` 均有类型化字段，可通过消息处理器或 `.on_event(...)` 处理。Mini App 的 `web_app_data` 已类型化。返回数据仍需业务校验，不代表用户授权。
 
 特殊按钮仅在私聊可用；回复键盘、移除键盘和 ForceReply 不支持频道及以商业账户名义发送的消息。图标、机器人管理或 Premium 等资格仍由 Telegram 校验。
 
@@ -249,9 +241,9 @@ cargo run -p jingzhe --example files
 
 `InputFile::file_id` 复用已有文件，`url` 由 Telegram 下载远程文件，`bytes` 上传内存字节，`path` 直到显式请求才有界读取本地文件。完整协议自动收集任意嵌套层级的上传文件，为相册、媒体缩略图、封面、富消息、贴纸、故事和 Webhook 证书生成独立 multipart 引用，JSON 参数保留官方字段名。
 
-默认每个文件上传和下载上限仍为 20 MiB，可通过 `bot.file_limits(50_000_000, 20_000_000)?` 调整；官方各接口限制仍适用，本地还限制图片不超过 10 MB、缩略图不超过 200 kB。上传文件会有界读入内存；`download` 返回完整字节，`download_to(&file, &mut writer).await?` 将下载分块写入异步目标，避免缓存整个文件，支持便捷和完整入口的 File 类型。失败可能留下部分输出，调用方负责目标的 flush、原子替换和清理。
+默认每个文件上传和下载上限仍为 20 MiB，可通过 `bot.file_limits(50_000_000, 20_000_000)?` 调整；官方各接口限制仍适用，本地还限制图片不超过 10 MB、缩略图不超过 200 kB。上传文件会有界读入内存；`download` 返回完整字节，`download_to(&file, &mut writer).await?` 将下载分块写入异步目标，避免缓存整个文件，使用统一的 `File` 模型。失败可能留下部分输出，调用方负责目标的 flush、原子替换和清理。
 
-Mini App 的原有入口保持可用。`api::AnswerWebAppQuery` 和 `api::AnswerInlineQuery` 使用完整的 `api::InlineQueryResult` 与 `api::InputMessageContent` 联合类型；保存预制消息、预制键盘按钮等方法也位于 `api`。根命名空间的旧 `AnswerWebAppQuery` 继续接受原始 JSON。用户输入和 Mini App 数据必须由业务验证。
+Mini App 入口包括 `InlineButton::web_app`、`KeyboardButton::web_app`、`MenuButton::WebApp`、菜单设置、`WebAppData`、`AnswerWebAppQuery` 及预制消息/按钮保存方法。查询结果由 `InlineQueryResult` 和 `InputMessageContent` 统一建模。用户输入和 Mini App 数据仍需由业务验证。
 
 ## 配置与代理
 
@@ -276,42 +268,33 @@ Mini App 的原有入口保持可用。`api::AnswerWebAppQuery` 和 `api::Answer
 
 日志包含方法名、阶段、HTTP 状态、字节数、超时和耗时。`elapsed_ms` 是从请求校验开始直到响应解析结束的总毫秒数，包括本地上传读取；`2969` 表示 2.969 秒，不等于 Telegram 服务端处理耗时。info 记录成功，debug/trace 记录执行细节，warn 记录限流及回调失效，error 记录请求或处理器失败。日志不代替错误返回，不打印请求或响应原文。
 
-## 协议覆盖
+## 按领域维护
 
-`jingzhe::api` 的完整清单见 [`protocol/COVERAGE.md`](../../protocol/COVERAGE.md)，与官方 10.5 的全部方法、参数、字段和联合类型列表逐项核对。以下表格只说明根命名空间保留的 18 个便捷请求及其参数，不代表完整入口的覆盖上限。发送文字和媒体的 reply_markup 支持四种键盘/回复界面对象，编辑文字的 reply_markup 仅支持 InlineKeyboard。
+所有方法与模型统一导出，领域模块只负责组织源码，不建立第二套公共命名空间：
 
-| 请求 | 返回 | 已支持参数 |
+| 领域 | 请求源码 | 模型源码 |
 | --- | --- | --- |
-| [GetMe](https://core.telegram.org/bots/api#getme) | BotFullInfo | 无 |
-| [SendMessage](https://core.telegram.org/bots/api#sendmessage) | Message | chat_id、text、parse_mode、reply_markup、reply_parameters、disable_notification、protect_content、message_thread_id |
-| [EditMessageText](https://core.telegram.org/bots/api#editmessagetext) | Message 或 bool | chat_id/message_id 或 inline_message_id、text、parse_mode、reply_markup |
-| [DeleteMessage](https://core.telegram.org/bots/api#deletemessage) | bool | chat_id、message_id |
-| [AnswerCallbackQuery](https://core.telegram.org/bots/api#answercallbackquery) | bool | callback_query_id、text、show_alert、url、cache_time |
-| [SendPhoto](https://core.telegram.org/bots/api#sendphoto) | Message | chat_id、photo、caption、parse_mode、reply_markup、reply_parameters |
-| [SendDocument](https://core.telegram.org/bots/api#senddocument) | Message | chat_id、document、caption、parse_mode、reply_markup、reply_parameters |
-| [SendAnimation](https://core.telegram.org/bots/api#sendanimation) | Message | chat_id、animation、caption、parse_mode、reply_markup、reply_parameters |
-| [GetFile](https://core.telegram.org/bots/api#getfile) | File | file_id |
-| [GetUpdates](https://core.telegram.org/bots/api#getupdates) | Vec<Update> | offset、limit、timeout、allowed_updates |
-| [SetWebhook](https://core.telegram.org/bots/api#setwebhook) | bool | url、secret_token、drop_pending_updates、max_connections、allowed_updates |
-| [DeleteWebhook](https://core.telegram.org/bots/api#deletewebhook) | bool | drop_pending_updates |
-| [GetWebhookInfo](https://core.telegram.org/bots/api#getwebhookinfo) | WebhookInfo | 无 |
-| [SetMyCommands](https://core.telegram.org/bots/api#setmycommands) | bool | 默认作用域的 commands |
-| [GetMyCommands](https://core.telegram.org/bots/api#getmycommands) | Vec<BotCommand> | 默认作用域，无参数 |
-| [DeleteMyCommands](https://core.telegram.org/bots/api#deletemycommands) | bool | 默认作用域，无参数 |
-| [SetChatMenuButton](https://core.telegram.org/bots/api#setchatmenubutton) | bool | chat_id、menu_button |
-| [AnswerWebAppQuery](https://core.telegram.org/bots/api#answerwebappquery) | SentWebAppMessage | web_app_query_id、原始 result JSON |
+| 消息、编辑、转发、复制、回应、临时消息 | `src/requests/messages.rs` | `src/types.rs`、`src/types/messages.rs` |
+| 文件、媒体、相册、位置、投票 | `src/requests/media.rs` | `src/types/media.rs` |
+| 更新接收与 Webhook | `src/requests/updates.rs` | `src/types.rs` |
+| 机器人资料、设置和命令菜单 | `src/requests/bot.rs` | `src/types/common.rs`、`src/types/keyboard.rs` |
+| 聊天、成员、权限、邀请与论坛 | `src/requests/chats.rs` | `src/types/chats.rs` |
+| 内联查询和 Mini App | `src/requests/inline.rs` | `src/types/inline.rs` |
+| 商业账户、礼物、故事 | 对应的 `business.rs`、`gifts.rs`、`stories.rs` | 对应的同名领域文件 |
+| 支付、Stars 与订阅 | `src/requests/payments.rs` | `src/types/payments.rs` |
+| 贴纸、游戏、Passport | 对应的 `stickers.rs`、`games.rs`、`passport.rs` | 对应的同名领域文件 |
+| 富消息与 Widgets | `src/requests/rich.rs`、`widgets.rs` | `src/types/rich.rs`、`widgets.rs` |
+| 键盘 | 使用发送和编辑方法的 `reply_markup` | `src/keyboard.rs`、`src/keyboard/reply.rs` |
 
-BotFullInfo 覆盖 10.5 当前字段。Message、User、Chat、Update 及媒体类型为常用字段的部分模型，未知字段保存在 `extra`，聊天和实体类型保留未知字符串，未知事件不会使整批更新因事件种类无法识别而解析失败。已知字段缺失或类型不符仍会返回解析错误。
+对象的已知字段直接建模，未知扩展字段通常保留在 `extra`。固定的 discriminator 使用私有受限类型实现，不暴露额外公共枚举。联合类型接受本版本已知的分支，协议字段缺失或类型错误会传播解析错误。大型递归对象使用 Box，避免解析消息树时耗尽异步线程栈。
 
-覆盖的是 Bot API 10.5 的请求和数据协议；多步会话、业务数据库、持久化队列、业务去重、统一发送调度及自动重试策略仍由应用实现。项目尚未发布。当前所有验证使用虚构凭据及本地 HTTP 服务，未执行真实 Telegram 服务端到端测试；线上权限、额度、支付资格、客户端兼容和官方限制仍需在实际账户环境验证。
+多步会话、业务数据库、持久化队列、业务去重和发送调度仍由应用实现。项目尚未发布，尚未执行真实 Telegram 服务端到端验证；线上权限、额度、支付资格、客户端兼容和官方限制需在实际账户验证。
 
 ## 验证与许可证
 
-所有测试均位于 `tests/`。完整协议清单测试覆盖每个官方对象的字段往返，以及每个官方方法的全部参数 JSON 和成功响应解码；场景测试验证嵌套多文件、富消息、Inline Mode、Stars 发票、证书、流式下载和类型化事件。原有 API、文件、键盘、脱敏、代理、路由、长轮询、Webhook 和配置测试继续执行。`tests/macros.rs` 使用 trybuild 执行真实编译通过与失败案例。清单测试验证结构，不等同于真实服务的业务约束测试。
+所有测试均位于 `tests/`。领域回归测试直接维护固定请求和响应样例，不从协议 schema 动态生成数据；独立场景验证嵌套文件、证书、键盘、格式、命令菜单、类型化事件及错误传播。原有 API、脱敏、代理、长轮询、Webhook 和配置测试继续执行。`tests/macros.rs` 使用 trybuild 验证真实编译成功和编译失败案例。线格式测试不等同于线上权限和业务约束验证。
 
 ```sh
-python3 tools/generate_bot_api.py --check
-python3 tools/verify_bot_api.py
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --all-features -- -D warnings
 cargo test --workspace --all-features

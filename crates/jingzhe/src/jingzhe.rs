@@ -2,13 +2,12 @@
 //!
 //! 统一通过 [`Bot`] 请求 API、注册命令、共享状态并接收更新。
 //! 提供 [`Context`]、类型化 [`Callback`]、长轮询及可选 `webhook` feature。
-//! [`api`] 完整建模 2026 年 11 月 27 日核对的 Bot API 10.5：194 个方法、997 个参数和 426 个类型。
-//! 根命名空间保留原有 18 个便捷请求及常用模型；完整协议字段使用 `api` 命名空间。
+//! 请求与模型按领域维护，统一从 crate 根命名空间导出。
+//! 协议基于 Bot API 10.5，字段含义及服务端限制以各类型链接的官方文档为准。
 //! 日志通过 `tracing` 发出，由调用方配置 subscriber 与过滤等级。
 //!
 //! Telegram Bot API 官方文档：<https://core.telegram.org/bots/api>。
 
-pub mod api;
 mod bot;
 mod callback;
 mod client;

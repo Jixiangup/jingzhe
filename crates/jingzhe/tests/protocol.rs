@@ -1,4 +1,4 @@
-//! End-to-end wire contracts for the complete protocol, attachments and typed events.
+//! 验证根入口的线协议、嵌套附件和类型化事件。
 
 use std::{
     io,
@@ -7,10 +7,10 @@ use std::{
         Arc,
         atomic::{AtomicUsize, Ordering},
     },
-    task::{Context as TaskContext, Poll},
+    task::{Context as TaskContext, Poll as TaskPoll},
 };
 
-use jingzhe::{Attachment, Bot, Context, Error, InputFile, Method, Request, Update, api};
+use jingzhe::*;
 use serde::Serialize;
 use serde_json::{Value, json};
 use tokio::io::AsyncWrite;
@@ -28,39 +28,36 @@ fn message() -> Value {
 #[test]
 fn recursive_rich_text_and_all_input_union_variants_keep_wire_discriminators() -> anyhow::Result<()>
 {
-    let rich: api::RichText = vec![
-        api::RichText::from("plain".to_owned()),
-        api::RichTextBold::new(api::RichTextItalic::new("styled".to_owned())).into(),
+    let rich: RichText = vec![
+        RichText::from("plain".to_owned()),
+        RichTextBold::new(RichTextItalic::new("styled".to_owned())).into(),
     ]
     .into();
     let expected = json!(["plain", {"type":"bold", "text":{"type":"italic", "text":"styled"}}]);
     assert_eq!(serde_json::to_value(&rich)?, expected);
-    assert_eq!(serde_json::from_value::<api::RichText>(expected)?, rich);
-    assert!(serde_json::from_value::<api::RichText>(json!({"type":"bold", "text":17})).is_err());
+    assert_eq!(serde_json::from_value::<RichText>(expected)?, rich);
+    assert!(serde_json::from_value::<RichText>(json!({"type":"bold", "text":17})).is_err());
     assert!(
-        serde_json::from_value::<api::RichTextBold>(json!({"type":"italic", "text":"wrong"}))
-            .is_err()
+        serde_json::from_value::<RichTextBold>(json!({"type":"italic", "text":"wrong"})).is_err()
     );
     assert!(
-        serde_json::from_value::<api::ReplyKeyboardRemove>(json!({"remove_keyboard":false}))
-            .is_err()
+        serde_json::from_value::<ReplyKeyboardRemove>(json!({"remove_keyboard":false})).is_err()
     );
-    assert!(serde_json::from_value::<api::True>(json!(false)).is_err());
 
-    let venue: api::InputMessageContent = serde_json::from_value(json!({
+    let venue: InputMessageContent = serde_json::from_value(json!({
         "latitude":1.5,"longitude":2.5,"title":"venue","address":"address"
     }))?;
     assert!(matches!(
         venue,
-        api::InputMessageContent::InputVenueMessageContent(_)
+        InputMessageContent::InputVenueMessageContent(_)
     ));
 
-    let inaccessible: api::MaybeInaccessibleMessage = serde_json::from_value(json!({
+    let inaccessible: MaybeInaccessibleMessage = serde_json::from_value(json!({
         "message_id":7,"date":0,"chat":{"id":42,"type":"private"}
     }))?;
     assert!(matches!(
         inaccessible,
-        api::MaybeInaccessibleMessage::InaccessibleMessage(_)
+        MaybeInaccessibleMessage::InaccessibleMessage(_)
     ));
     Ok(())
 }
@@ -87,13 +84,13 @@ async fn albums_use_distinct_references_for_media_thumbnails_and_covers() -> any
         .await;
     let bot = Bot::with_api_url(TOKEN, &server.uri())?;
     let media = vec![
-        api::InputMediaPhoto::new(InputFile::bytes("photo.jpg", b"photo".to_vec())).into(),
-        api::InputMediaVideo::new(InputFile::bytes("video.mp4", b"video".to_vec()))
+        InputMediaPhoto::new(InputFile::bytes("photo.jpg", b"photo".to_vec())).into(),
+        InputMediaVideo::new(InputFile::bytes("video.mp4", b"video".to_vec()))
             .thumbnail(InputFile::bytes("thumb.jpg", b"thumbnail".to_vec()))
             .cover(InputFile::bytes("cover.jpg", b"cover".to_vec()))
             .into(),
     ];
-    let result = bot.request(api::SendMediaGroup::new(42, media)).await?;
+    let result = bot.request(SendMediaGroup::new(42, media)).await?;
     assert_eq!(result.len(), 2);
     server.verify().await;
     Ok(())
@@ -116,14 +113,12 @@ async fn rich_messages_upload_nested_media_and_webhooks_upload_certificates() ->
         .mount(&server)
         .await;
     let bot = Bot::with_api_url(TOKEN, &server.uri())?;
-    let animation = api::InputMediaAnimation::new(InputFile::bytes("animation.mp4", vec![1, 2]))
+    let animation = InputMediaAnimation::new(InputFile::bytes("animation.mp4", vec![1, 2]))
         .thumbnail(InputFile::bytes("thumb.jpg", vec![3, 4]));
-    let rich = api::InputRichMessage::new()
-        .blocks(vec![api::InputRichBlockAnimation::new(animation).into()]);
-    bot.request(api::SendRichMessage::new(rich).chat_id(42))
-        .await?;
+    let rich = InputRichMessage::new().blocks(vec![InputRichBlockAnimation::new(animation).into()]);
+    bot.request(SendRichMessage::new(42, rich)).await?;
     bot.request(
-        api::SetWebhook::new("https://example.com/webhook")
+        SetWebhook::new("https://example.com/webhook")
             .certificate(InputFile::bytes(
                 "public.pem",
                 b"PUBLIC CERTIFICATE".to_vec(),
@@ -155,25 +150,21 @@ async fn inline_mode_payments_and_settings_use_complete_parameters() -> anyhow::
         .mount(&server)
         .await;
     let bot = Bot::with_api_url(TOKEN, &server.uri())?;
-    let result = api::InlineQueryResultArticle::new(
-        "1",
-        "title",
-        api::InputTextMessageContent::new("reply"),
-    );
+    let result = InlineQueryResultArticle::new("1", "title", InputTextMessageContent::new("reply"));
     bot.request(
-        api::AnswerInlineQuery::new("query", vec![result.into()])
+        AnswerInlineQuery::new("query", vec![result.into()])
             .is_personal(true)
             .next_offset("next"),
     )
     .await?;
     assert_eq!(
         bot.request(
-            api::CreateInvoiceLink::new(
+            CreateInvoiceLink::new(
                 "subscription",
                 "monthly",
                 "order-1",
                 "XTR",
-                vec![api::LabeledPrice::new("month", 100)]
+                vec![LabeledPrice::new("month", 100)]
             )
             .subscription_period(2592000)
         )
@@ -181,7 +172,7 @@ async fn inline_mode_payments_and_settings_use_complete_parameters() -> anyhow::
         "https://t.me/$test-invoice"
     );
     bot.request(
-        api::SetMySettings::new()
+        SetMySettings::new()
             .has_topic_sidebar(true)
             .callback_query_mode("inline"),
     )
@@ -195,35 +186,36 @@ async fn complete_updates_reach_typed_handlers_and_keep_unknown_fields() -> anyh
     let calls = Arc::new(AtomicUsize::new(0));
     let bot = Bot::new(TOKEN)?.on_event("inline_query", {
         let calls = calls.clone();
-        move |context: Context, query: api::InlineQuery| {
+        move |context: Context, query: InlineQuery| {
             let calls = calls.clone();
             async move {
                 assert_eq!(query.query, "search");
                 assert_eq!(query.extra.get("future_query"), Some(&json!(true)));
                 assert!(context.chat().is_none());
-                assert!(context.api_event()?.inline_query.is_some());
+                assert!(context.event().inline_query.is_some());
                 calls.fetch_add(1, Ordering::SeqCst);
                 Ok::<_, anyhow::Error>(())
             }
         }
     });
-    let update: api::Update = serde_json::from_value(
+    let update: Update = serde_json::from_value(
         json!({"update_id":9,"future_update":42,"inline_query":{"id":"query","from":{"id":1,"is_bot":false,"first_name":"test"},"query":"search","offset":"","future_query":true}}),
     )?;
     assert_eq!(update.extra.get("future_update"), Some(&json!(42)));
-    bot.process_api_update(update).await?;
+    bot.process_update(update).await?;
     assert_eq!(calls.load(Ordering::SeqCst), 1);
 
-    let bot = Bot::new(TOKEN)?.on_event("inline_query", |_: Context, _: api::Poll| async {
+    let bot = Bot::new(TOKEN)?.on_event("inline_query", |_: Context, _: Poll| async {
         Ok::<_, anyhow::Error>(())
     });
-    let update: Update =
-        serde_json::from_value(json!({"update_id":10,"inline_query":{"id":"query"}}))?;
+    let update: Update = serde_json::from_value(
+        json!({"update_id":10,"inline_query":{"id":"query","from":{"id":1,"is_bot":false,"first_name":"test"},"query":"search","offset":""}}),
+    )?;
     let error = bot
         .process_update(update)
         .await
         .err()
-        .ok_or_else(|| anyhow::anyhow!("wrong event type was accepted"))?;
+        .ok_or_else(|| anyhow::anyhow!("事件类型不匹配却未返回错误"))?;
     assert_eq!(error.update_id(), 10);
     assert!(error.to_string().contains("inline_query"));
     Ok(())
@@ -253,9 +245,12 @@ async fn file_limits_apply_before_network_to_nested_photos_and_thumbnails() -> a
         bot.request(invalid).await,
         Err(Error::InvalidParameter { .. })
     ));
-    let request = api::SendMediaGroup::new(
+    let request = SendMediaGroup::new(
         42,
-        vec![api::InputMediaPhoto::new(InputFile::bytes("large.jpg", vec![0; 65])).into()],
+        vec![
+            InputMediaPhoto::new(InputFile::bytes("large.jpg", vec![0; 65])).into(),
+            InputMediaPhoto::new("existing-photo").into(),
+        ],
     );
     assert!(matches!(
         bot.request(request).await,
@@ -263,7 +258,7 @@ async fn file_limits_apply_before_network_to_nested_photos_and_thumbnails() -> a
     ));
     assert!(matches!(
         bot.request(
-            api::SendVideo::new(InputFile::bytes("small.mp4", vec![0; 1]))
+            SendVideo::new(42, InputFile::bytes("small.mp4", vec![0; 1]))
                 .thumbnail(InputFile::bytes("large.jpg", vec![0; 65]))
         )
         .await,
@@ -287,14 +282,14 @@ impl AsyncWrite for BrokenWriter {
         self: Pin<&mut Self>,
         _: &mut TaskContext<'_>,
         _: &[u8],
-    ) -> Poll<io::Result<usize>> {
-        Poll::Ready(Err(io::Error::other("destination unavailable")))
+    ) -> TaskPoll<io::Result<usize>> {
+        TaskPoll::Ready(Err(io::Error::other("destination unavailable")))
     }
-    fn poll_flush(self: Pin<&mut Self>, _: &mut TaskContext<'_>) -> Poll<io::Result<()>> {
-        Poll::Ready(Ok(()))
+    fn poll_flush(self: Pin<&mut Self>, _: &mut TaskContext<'_>) -> TaskPoll<io::Result<()>> {
+        TaskPoll::Ready(Ok(()))
     }
-    fn poll_shutdown(self: Pin<&mut Self>, _: &mut TaskContext<'_>) -> Poll<io::Result<()>> {
-        Poll::Ready(Ok(()))
+    fn poll_shutdown(self: Pin<&mut Self>, _: &mut TaskContext<'_>) -> TaskPoll<io::Result<()>> {
+        TaskPoll::Ready(Ok(()))
     }
 }
 
@@ -308,7 +303,7 @@ async fn streaming_download_uses_complete_file_metadata_and_propagates_destinati
         .mount(&server)
         .await;
     let bot = Bot::with_api_url(TOKEN, &server.uri())?;
-    let file = api::File::new("id", "unique")
+    let file = File::new("id", "unique")
         .file_path("documents/file.txt")
         .file_size(7);
     let mut output = Vec::new();
@@ -329,9 +324,100 @@ fn request_debug_never_exposes_sensitive_payloads() {
     assert!(
         !format!(
             "{:?}",
-            api::SetWebhook::new("https://example.com").secret_token("private-secret")
+            SetWebhook::new("https://example.com").secret_token("private-secret")
         )
         .contains("private-secret")
     );
-    assert!(!format!("{:?}", api::ReplaceManagedBotToken::new(42)).contains("42"));
+    assert!(!format!("{:?}", ReplaceManagedBotToken::new(42)).contains("42"));
+}
+
+#[test]
+fn inline_button_actions_use_the_shared_keyboard_model() -> anyhow::Result<()> {
+    let cases = [
+        (
+            InlineButton::login_url("登录", LoginUrl::new("https://example.com/login")),
+            json!({"text":"登录","login_url":{"url":"https://example.com/login"}}),
+        ),
+        (
+            InlineButton::switch_inline_query("查找", "query"),
+            json!({"text":"查找","switch_inline_query":"query"}),
+        ),
+        (
+            InlineButton::switch_inline_query_current_chat("查找", "query"),
+            json!({"text":"查找","switch_inline_query_current_chat":"query"}),
+        ),
+        (
+            InlineButton::switch_inline_query_chosen_chat(
+                "查找",
+                SwitchInlineQueryChosenChat::new().allow_user_chats(true),
+            ),
+            json!({"text":"查找","switch_inline_query_chosen_chat":{"allow_user_chats":true}}),
+        ),
+        (
+            InlineButton::copy_text("复制", CopyTextButton::new("content")),
+            json!({"text":"复制","copy_text":{"text":"content"}}),
+        ),
+        (
+            InlineButton::game("游戏"),
+            json!({"text":"游戏","callback_game":{}}),
+        ),
+        (InlineButton::pay("支付"), json!({"text":"支付","pay":true})),
+        (
+            InlineButton::disabled("禁用", DisabledButton::new()),
+            json!({"text":"禁用","disabled":{}}),
+        ),
+    ];
+
+    for (button, expected) in cases {
+        assert_eq!(serde_json::to_value(&button)?, expected);
+        assert_eq!(serde_json::from_value::<InlineButton>(expected)?, button);
+    }
+    assert!(
+        serde_json::from_value::<InlineButton>(
+            json!({"text":"无效","url":"https://example.com","callback_data":"help"})
+        )
+        .is_err()
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn rich_content_and_invalid_albums_fail_before_sending() -> anyhow::Result<()> {
+    let server = MockServer::start().await;
+    let bot = Bot::with_api_url(TOKEN, &server.uri())?;
+    let rich = InputRichMessage::new().html("<p>old</p>").markdown("new");
+    assert_eq!(serde_json::to_value(&rich)?, json!({"markdown":"new"}));
+
+    assert!(matches!(
+        bot.request(SendRichMessage::new(42, InputRichMessage::new()))
+            .await,
+        Err(Error::InvalidParameter { .. })
+    ));
+    assert!(matches!(
+        bot.request(SendMediaGroup::new(
+            42,
+            vec![InputMediaPhoto::new("photo").into()]
+        ))
+        .await,
+        Err(Error::InvalidParameter { .. })
+    ));
+    assert!(matches!(
+        bot.request(SendMediaGroup::new(
+            42,
+            vec![
+                InputMediaAudio::new("audio").into(),
+                InputMediaPhoto::new("photo").into()
+            ]
+        ))
+        .await,
+        Err(Error::InvalidParameter { .. })
+    ));
+    assert!(
+        server
+            .received_requests()
+            .await
+            .ok_or_else(|| anyhow::anyhow!("缺少请求记录"))?
+            .is_empty()
+    );
+    Ok(())
 }

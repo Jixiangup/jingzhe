@@ -1,6 +1,14 @@
-use serde::{Serialize, Serializer, ser::Error as SerializeError};
+use serde::{
+    Deserialize, Deserializer, Serialize, Serializer,
+    de::{DeserializeOwned, Error as DeserializeError},
+    ser::Error as SerializeError,
+};
+use serde_json::{Map, Value};
 
-use crate::{IntoCallbackData, WebAppInfo};
+use crate::{
+    CopyTextButton, DisabledButton, IntoCallbackData, LoginUrl, SwitchInlineQueryChosenChat,
+    WebAppInfo,
+};
 
 mod reply;
 
@@ -14,7 +22,7 @@ pub use reply::{
 ///
 /// `EditMessageText` 仅接受 [`InlineKeyboard`]，不接受本枚举中的其他类型。
 /// 官方文档：<https://core.telegram.org/bots/api#sendmessage>。
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(untagged)]
 pub enum ReplyMarkup {
     /// 消息下方的内联键盘。
@@ -56,17 +64,27 @@ impl From<ForceReply> for ReplyMarkup {
 
 /// 内联按钮，支持回调、链接与 Mini App。
 /// 官方文档：<https://core.telegram.org/bots/api#inlinekeyboardbutton>。
-#[derive(Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct InlineButton {
     text: String,
     action: ButtonAction,
+    icon_custom_emoji_id: Option<String>,
+    style: Option<KeyboardButtonStyle>,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug, PartialEq)]
 enum ButtonAction {
     Callback(Result<String, String>),
     Url(String),
     WebApp(WebAppInfo),
+    Login(LoginUrl),
+    SwitchInlineQuery(String),
+    SwitchInlineQueryCurrentChat(String),
+    SwitchInlineQueryChosenChat(SwitchInlineQueryChosenChat),
+    CopyText(CopyTextButton),
+    Game,
+    Pay,
+    Disabled(DisabledButton),
 }
 
 impl InlineButton {
@@ -78,6 +96,8 @@ impl InlineButton {
             action: ButtonAction::Callback(
                 data.into_callback_data().map_err(|error| error.to_string()),
             ),
+            icon_custom_emoji_id: None,
+            style: None,
         }
     }
 
@@ -87,6 +107,8 @@ impl InlineButton {
         Self {
             text: text.into(),
             action: ButtonAction::Url(url.into()),
+            icon_custom_emoji_id: None,
+            style: None,
         }
     }
 
@@ -96,7 +118,89 @@ impl InlineButton {
         Self {
             text: text.into(),
             action: ButtonAction::WebApp(WebAppInfo { url: url.into() }),
+            icon_custom_emoji_id: None,
+            style: None,
         }
+    }
+
+    fn with_action(text: impl Into<String>, action: ButtonAction) -> Self {
+        Self {
+            text: text.into(),
+            action,
+            icon_custom_emoji_id: None,
+            style: None,
+        }
+    }
+
+    /// 创建 Telegram 登录按钮。
+    /// 官方文档：<https://core.telegram.org/bots/api#inlinekeyboardbutton>。
+    pub fn login_url(text: impl Into<String>, login: LoginUrl) -> Self {
+        Self::with_action(text, ButtonAction::Login(login))
+    }
+
+    /// 在用户选择的聊天中打开内联查询。
+    /// 官方文档：<https://core.telegram.org/bots/api#inlinekeyboardbutton>。
+    pub fn switch_inline_query(text: impl Into<String>, query: impl Into<String>) -> Self {
+        Self::with_action(text, ButtonAction::SwitchInlineQuery(query.into()))
+    }
+
+    /// 在当前聊天中打开内联查询。
+    /// 官方文档：<https://core.telegram.org/bots/api#inlinekeyboardbutton>。
+    pub fn switch_inline_query_current_chat(
+        text: impl Into<String>,
+        query: impl Into<String>,
+    ) -> Self {
+        Self::with_action(
+            text,
+            ButtonAction::SwitchInlineQueryCurrentChat(query.into()),
+        )
+    }
+
+    /// 限制可用于内联查询的目标聊天类型。
+    /// 官方文档：<https://core.telegram.org/bots/api#inlinekeyboardbutton>。
+    pub fn switch_inline_query_chosen_chat(
+        text: impl Into<String>,
+        query: SwitchInlineQueryChosenChat,
+    ) -> Self {
+        Self::with_action(text, ButtonAction::SwitchInlineQueryChosenChat(query))
+    }
+
+    /// 将指定文本复制到剪贴板。
+    /// 官方文档：<https://core.telegram.org/bots/api#inlinekeyboardbutton>。
+    pub fn copy_text(text: impl Into<String>, content: CopyTextButton) -> Self {
+        Self::with_action(text, ButtonAction::CopyText(content))
+    }
+
+    /// 创建游戏按钮；位置及游戏资格由 Telegram 校验。
+    /// 官方文档：<https://core.telegram.org/bots/api#inlinekeyboardbutton>。
+    pub fn game(text: impl Into<String>) -> Self {
+        Self::with_action(text, ButtonAction::Game)
+    }
+
+    /// 创建支付按钮；只用于发票消息。
+    /// 官方文档：<https://core.telegram.org/bots/api#inlinekeyboardbutton>。
+    pub fn pay(text: impl Into<String>) -> Self {
+        Self::with_action(text, ButtonAction::Pay)
+    }
+
+    /// 创建不可点击的按钮。
+    /// 官方文档：<https://core.telegram.org/bots/api#inlinekeyboardbutton>。
+    pub fn disabled(text: impl Into<String>, disabled: DisabledButton) -> Self {
+        Self::with_action(text, ButtonAction::Disabled(disabled))
+    }
+
+    /// 设置自定义表情图标。
+    /// 官方文档：<https://core.telegram.org/bots/api#inlinekeyboardbutton>。
+    pub fn icon_custom_emoji_id(mut self, value: impl Into<String>) -> Self {
+        self.icon_custom_emoji_id = Some(value.into());
+        self
+    }
+
+    /// 设置按钮颜色。
+    /// 官方文档：<https://core.telegram.org/bots/api#inlinekeyboardbutton>。
+    pub fn style(mut self, style: KeyboardButtonStyle) -> Self {
+        self.style = Some(style);
+        self
     }
 }
 
@@ -133,6 +237,43 @@ impl Serialize for InlineButton {
                 }
                 object.insert("web_app".into(), serde_json::json!(app));
             }
+            ButtonAction::Login(value) => {
+                object.insert("login_url".into(), serde_json::json!(value));
+            }
+            ButtonAction::SwitchInlineQuery(value) => {
+                object.insert("switch_inline_query".into(), value.clone().into());
+            }
+            ButtonAction::SwitchInlineQueryCurrentChat(value) => {
+                object.insert(
+                    "switch_inline_query_current_chat".into(),
+                    value.clone().into(),
+                );
+            }
+            ButtonAction::SwitchInlineQueryChosenChat(value) => {
+                object.insert(
+                    "switch_inline_query_chosen_chat".into(),
+                    serde_json::json!(value),
+                );
+            }
+            ButtonAction::CopyText(value) => {
+                object.insert("copy_text".into(), serde_json::json!(value));
+            }
+            ButtonAction::Game => {
+                object.insert("callback_game".into(), serde_json::json!({}));
+            }
+            ButtonAction::Pay => {
+                object.insert("pay".into(), true.into());
+            }
+            ButtonAction::Disabled(value) => {
+                object.insert("disabled".into(), serde_json::json!(value));
+            }
+        }
+
+        if let Some(icon) = &self.icon_custom_emoji_id {
+            object.insert("icon_custom_emoji_id".into(), icon.clone().into());
+        }
+        if let Some(style) = self.style {
+            object.insert("style".into(), serde_json::json!(style));
         }
 
         value.serialize(serializer)
@@ -141,9 +282,11 @@ impl Serialize for InlineButton {
 
 /// 按行构建的内联键盘。
 /// 官方文档：<https://core.telegram.org/bots/api#inlinekeyboardmarkup>。
-#[derive(Debug, Default, Serialize)]
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
 pub struct InlineKeyboard {
     inline_keyboard: Vec<Vec<InlineButton>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    force_reply: Option<bool>,
 }
 
 impl InlineKeyboard {
@@ -156,6 +299,79 @@ impl InlineKeyboard {
     pub fn row(mut self, buttons: impl IntoIterator<Item = InlineButton>) -> Self {
         self.inline_keyboard.push(buttons.into_iter().collect());
         self
+    }
+
+    /// 在展示内联键盘时同时要求回复此消息。
+    /// 官方文档：<https://core.telegram.org/bots/api#inlinekeyboardmarkup>。
+    pub fn force_reply(mut self, value: bool) -> Self {
+        self.force_reply = Some(value);
+        self
+    }
+}
+
+pub(super) fn take_field<ValueType: DeserializeOwned, ErrorType: DeserializeError>(
+    object: &mut Map<String, Value>,
+    name: &str,
+) -> Result<Option<ValueType>, ErrorType> {
+    object
+        .remove(name)
+        .filter(|value| !value.is_null())
+        .map(serde_json::from_value)
+        .transpose()
+        .map_err(ErrorType::custom)
+}
+
+impl<'de> Deserialize<'de> for InlineButton {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let mut object = Map::<String, Value>::deserialize(deserializer)?;
+        let text = take_field::<String, D::Error>(&mut object, "text")?
+            .ok_or_else(|| D::Error::custom("内联按钮缺少文字"))?;
+        let mut actions = Vec::new();
+        if let Some(value) = take_field(&mut object, "callback_data")? {
+            actions.push(ButtonAction::Callback(Ok(value)));
+        }
+        if let Some(value) = take_field(&mut object, "url")? {
+            actions.push(ButtonAction::Url(value));
+        }
+        if let Some(value) = take_field(&mut object, "web_app")? {
+            actions.push(ButtonAction::WebApp(value));
+        }
+        if let Some(value) = take_field(&mut object, "login_url")? {
+            actions.push(ButtonAction::Login(value));
+        }
+        if let Some(value) = take_field(&mut object, "switch_inline_query")? {
+            actions.push(ButtonAction::SwitchInlineQuery(value));
+        }
+        if let Some(value) = take_field(&mut object, "switch_inline_query_current_chat")? {
+            actions.push(ButtonAction::SwitchInlineQueryCurrentChat(value));
+        }
+        if let Some(value) = take_field(&mut object, "switch_inline_query_chosen_chat")? {
+            actions.push(ButtonAction::SwitchInlineQueryChosenChat(value));
+        }
+        if let Some(value) = take_field(&mut object, "copy_text")? {
+            actions.push(ButtonAction::CopyText(value));
+        }
+        if take_field::<crate::CallbackGame, D::Error>(&mut object, "callback_game")?.is_some() {
+            actions.push(ButtonAction::Game);
+        }
+        if take_field::<bool, D::Error>(&mut object, "pay")? == Some(true) {
+            actions.push(ButtonAction::Pay);
+        }
+        if let Some(value) = take_field(&mut object, "disabled")? {
+            actions.push(ButtonAction::Disabled(value));
+        }
+        if actions.len() != 1 {
+            return Err(D::Error::custom("内联按钮必须且只能有一个操作"));
+        }
+        let action = actions
+            .pop()
+            .ok_or_else(|| D::Error::custom("内联按钮缺少操作"))?;
+        Ok(Self {
+            text,
+            action,
+            icon_custom_emoji_id: take_field(&mut object, "icon_custom_emoji_id")?,
+            style: take_field(&mut object, "style")?,
+        })
     }
 }
 

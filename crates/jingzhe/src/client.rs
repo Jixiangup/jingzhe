@@ -183,13 +183,13 @@ impl ApiClient {
         Ok(self)
     }
 
-    /// Set per-file upload and download resource limits, in bytes.
+    /// 设置每个文件上传与下载的资源上限，单位为字节。
     ///
-    /// Defaults to 20 MiB for each direction. Telegram's method-specific limits
-    /// still apply; the client also caps photos at 10 MB and thumbnails at 200 kB.
+    /// 上传和下载默认均为 20 MiB。Telegram 对各方法规定的限制
+    /// 仍然适用；客户端还会限制图片不超过 10 MB、缩略图不超过 200 kB。
     ///
-    /// # Errors
-    /// Returns a parameter error if either limit is zero or exceeds half of usize::MAX.
+    /// # 错误
+    /// 任一上限为零或超过 usize::MAX 的一半时返回参数错误。
     pub fn file_limits(mut self, upload: usize, download: usize) -> Result<Self> {
         if upload == 0 || download == 0 || upload > usize::MAX / 2 || download > usize::MAX / 2 {
             return Err(Error::InvalidParameter {
@@ -517,14 +517,14 @@ impl ApiClient {
         Ok(data)
     }
 
-    /// Stream a file into an asynchronous writer without buffering the full body.
+    /// 将文件分块写入异步目标，不在内存中缓存整个响应体。
     ///
-    /// The writer can contain partial output if the transfer fails. The caller owns
-    /// flushing, persistence and cleanup of its destination.
-    /// Official documentation: <https://core.telegram.org/bots/api#getfile>.
+    /// 传输失败时目标可能已经包含部分输出。调用方负责
+    /// 目标的 flush、持久化及失败后的清理。
+    /// 官方文档： <https://core.telegram.org/bots/api#getfile>.
     ///
-    /// # Errors
-    /// Returns contextual path, size, HTTP, network, timeout or destination-write errors.
+    /// # 错误
+    /// 返回包含操作上下文的路径、大小、HTTP、网络、超时或目标写入错误。
     pub async fn download_to<Writer: AsyncWrite + Unpin>(
         &self,
         file: &(impl DownloadFile + ?Sized),

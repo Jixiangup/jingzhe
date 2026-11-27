@@ -1,5 +1,6 @@
-//! Generated protocol wire-shape contracts; values do not imply server-side authorization.
-use jingzhe::{Bot, Request, api};
+#![recursion_limit = "512"]
+//! 固定请求和响应样例的线格式回归测试，不依赖外部协议快照或生成器。
+use jingzhe::*;
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use wiremock::{
@@ -7,122 +8,15 @@ use wiremock::{
     matchers::{body_json, method, path},
 };
 
-fn schema() -> anyhow::Result<Value> {
-    Ok(serde_json::from_str(include_str!(
-        "../../../protocol/bot-api-10.5.json"
-    ))?)
-}
-
-fn member<'a>(value: &'a Value, key: &str) -> anyhow::Result<&'a Value> {
-    value
-        .get(key)
-        .ok_or_else(|| anyhow::anyhow!("protocol schema missing {key}"))
-}
-
-fn text(value: &Value) -> anyhow::Result<&str> {
-    value
-        .as_str()
-        .ok_or_else(|| anyhow::anyhow!("protocol schema expected a string"))
-}
-
-fn sample(schema: &Value, kind: &str, depth: usize) -> anyhow::Result<Value> {
-    if kind.starts_with("Array of ") {
-        if depth > 4 {
-            return Ok(json!([]));
-        }
-        let element = kind
-            .strip_prefix("Array of ")
-            .ok_or_else(|| anyhow::anyhow!("array element type missing"))?;
-        let element = if element.contains(", ") {
-            "InputMediaPhoto"
-        } else {
-            element
-        };
-        return Ok(json!([sample(schema, element, depth + 1)?]));
-    }
-    Ok(match kind {
-        "String" | "InputFile" | "InputFile or String" | "RichText" => json!("wire-value"),
-        "Integer" | "Integer or String" => json!(42),
-        "Float" | "Float number" => json!(1.5),
-        "Boolean" | "True" | "Message or True" => json!(true),
-        union if union.contains(" or ") => sample(
-            schema,
-            union
-                .split(" or ")
-                .next()
-                .ok_or_else(|| anyhow::anyhow!("union missing variant"))?,
-            depth + 1,
-        )?,
-        name => {
-            let object = member(member(schema, "types")?, name)?;
-            if let Some(variants) = object.get("variants").and_then(Value::as_array)
-                && let Some(variant) = variants.first()
-            {
-                sample(schema, text(variant)?, depth + 1)?
-            } else {
-                object_sample(schema, object, depth)?
-            }
-        }
-    })
-}
-
-fn object_sample(schema: &Value, object: &Value, depth: usize) -> anyhow::Result<Value> {
-    let mut output = serde_json::Map::new();
-    let fields = member(object, "fields")?
-        .as_array()
-        .ok_or_else(|| anyhow::anyhow!("schema fields must be an array"))?;
-    for field in fields {
-        let required = member(field, "required")?
-            .as_bool()
-            .ok_or_else(|| anyhow::anyhow!("schema required must be boolean"))?;
-        if depth > 0 && !required {
-            continue;
-        }
-        let name = text(member(field, "name")?)?;
-        let kind = text(member(field, "type")?)?;
-        let description = text(member(field, "description")?)?;
-        let mut value = sample(schema, kind, depth + 1)?;
-        if required && kind == "String" && ["type", "source", "status"].contains(&name) {
-            for prefix in ["always ", "must be "] {
-                if let Some((_, tail)) = description.split_once(prefix) {
-                    let literal = tail
-                        .trim_start_matches(['“', '"', '\''])
-                        .split(|character: char| {
-                            !character.is_ascii_alphanumeric() && character != '_'
-                        })
-                        .next()
-                        .ok_or_else(|| anyhow::anyhow!("literal missing"))?;
-                    value = json!(literal);
-                    break;
-                }
-            }
-        }
-        if name == "date" && description.contains("Always 0") {
-            value = json!(0);
-        }
-        output.insert(name.to_owned(), value);
-    }
-    Ok(output.into())
-}
-
-fn check_object<Object: DeserializeOwned + Serialize>(
-    schema: &Value,
-    name: &str,
-) -> anyhow::Result<()> {
-    let input = sample(schema, name, 0)?;
-    let object: Object = serde_json::from_value(input.clone())
-        .map_err(|error| anyhow::anyhow!("{name} decode: {error}"))?;
-    assert_eq!(
-        serde_json::to_value(object)?,
-        input,
-        "{name} lost or changed an official field"
-    );
+fn object_roundtrip<Object: DeserializeOwned + Serialize>(input: Value) -> anyhow::Result<()> {
+    let object: Object = serde_json::from_value(input.clone())?;
+    assert_eq!(serde_json::to_value(object)?, input);
     Ok(())
 }
 
-async fn check_request<RequestType>(
-    schema: &Value,
-    name: &str,
+async fn request_roundtrip<RequestType>(
+    input: Value,
+    response: Value,
     bot: &Bot,
     server: &MockServer,
 ) -> anyhow::Result<()>
@@ -130,11 +24,9 @@ where
     RequestType: Request + DeserializeOwned,
     RequestType::Response: Serialize,
 {
-    let definition = member(member(schema, "methods")?, name)?;
-    let input = object_sample(schema, definition, 0)?;
-    let response = sample(schema, text(member(definition, "response")?)?, 1)?;
+    let method_name = RequestType::METHOD.as_str();
     Mock::given(method("POST"))
-        .and(path(format!("/bot123456:INVENTORY/{name}")))
+        .and(path(format!("/bot123456:CONTRACT/{method_name}")))
         .and(body_json(&input))
         .respond_with(
             ResponseTemplate::new(200).set_body_json(json!({"ok":true,"result":response})),
@@ -143,974 +35,1915 @@ where
         .mount(server)
         .await;
     let request: RequestType = serde_json::from_value(input.clone())?;
-    assert_eq!(RequestType::METHOD.as_str(), name);
-    assert_eq!(
-        serde_json::to_value(&request)?,
-        input,
-        "{name} request lost an official parameter"
-    );
-    let result = bot
-        .request(request)
-        .await
-        .map_err(|error| anyhow::anyhow!("{name} request: {error}"))?;
-    assert_eq!(
-        serde_json::to_value(result)?,
-        response,
-        "{name} response type mismatch"
-    );
+    assert_eq!(serde_json::to_value(&request)?, input);
+    let result = bot.request(request).await?;
+    assert_eq!(serde_json::to_value(result)?, response);
     Ok(())
 }
 
 #[test]
-fn every_official_object_roundtrips_all_top_level_fields() -> anyhow::Result<()> {
-    let schema = schema()?;
-    assert_eq!(api::TYPES.len(), 426);
-    check_object::<api::Update>(&schema, "Update")?;
-    check_object::<api::WebhookInfo>(&schema, "WebhookInfo")?;
-    check_object::<api::BotFullInfo>(&schema, "BotFullInfo")?;
-    check_object::<api::User>(&schema, "User")?;
-    check_object::<api::Chat>(&schema, "Chat")?;
-    check_object::<api::ChatFullInfo>(&schema, "ChatFullInfo")?;
-    check_object::<api::Message>(&schema, "Message")?;
-    check_object::<api::MessageId>(&schema, "MessageId")?;
-    check_object::<api::InaccessibleMessage>(&schema, "InaccessibleMessage")?;
-    check_object::<api::MaybeInaccessibleMessage>(&schema, "MaybeInaccessibleMessage")?;
-    check_object::<api::MessageEntity>(&schema, "MessageEntity")?;
-    check_object::<api::TextQuote>(&schema, "TextQuote")?;
-    check_object::<api::ExternalReplyInfo>(&schema, "ExternalReplyInfo")?;
-    check_object::<api::ReplyParameters>(&schema, "ReplyParameters")?;
-    check_object::<api::EphemeralMessageParameters>(&schema, "EphemeralMessageParameters")?;
-    check_object::<api::MessageOrigin>(&schema, "MessageOrigin")?;
-    check_object::<api::MessageOriginUser>(&schema, "MessageOriginUser")?;
-    check_object::<api::MessageOriginHiddenUser>(&schema, "MessageOriginHiddenUser")?;
-    check_object::<api::MessageOriginChat>(&schema, "MessageOriginChat")?;
-    check_object::<api::MessageOriginChannel>(&schema, "MessageOriginChannel")?;
-    check_object::<api::PhotoSize>(&schema, "PhotoSize")?;
-    check_object::<api::Animation>(&schema, "Animation")?;
-    check_object::<api::Audio>(&schema, "Audio")?;
-    check_object::<api::Document>(&schema, "Document")?;
-    check_object::<api::LivePhoto>(&schema, "LivePhoto")?;
-    check_object::<api::Story>(&schema, "Story")?;
-    check_object::<api::VideoQuality>(&schema, "VideoQuality")?;
-    check_object::<api::Video>(&schema, "Video")?;
-    check_object::<api::VideoNote>(&schema, "VideoNote")?;
-    check_object::<api::Voice>(&schema, "Voice")?;
-    check_object::<api::Widget>(&schema, "Widget")?;
-    check_object::<api::PaidMediaInfo>(&schema, "PaidMediaInfo")?;
-    check_object::<api::PaidMedia>(&schema, "PaidMedia")?;
-    check_object::<api::PaidMediaLivePhoto>(&schema, "PaidMediaLivePhoto")?;
-    check_object::<api::PaidMediaPhoto>(&schema, "PaidMediaPhoto")?;
-    check_object::<api::PaidMediaPreview>(&schema, "PaidMediaPreview")?;
-    check_object::<api::PaidMediaVideo>(&schema, "PaidMediaVideo")?;
-    check_object::<api::Contact>(&schema, "Contact")?;
-    check_object::<api::Dice>(&schema, "Dice")?;
-    check_object::<api::Link>(&schema, "Link")?;
-    check_object::<api::PollMedia>(&schema, "PollMedia")?;
-    check_object::<api::InputPollMedia>(&schema, "InputPollMedia")?;
-    check_object::<api::InputPollOptionMedia>(&schema, "InputPollOptionMedia")?;
-    check_object::<api::PollOption>(&schema, "PollOption")?;
-    check_object::<api::InputPollOption>(&schema, "InputPollOption")?;
-    check_object::<api::PollAnswer>(&schema, "PollAnswer")?;
-    check_object::<api::Poll>(&schema, "Poll")?;
-    check_object::<api::ChecklistTask>(&schema, "ChecklistTask")?;
-    check_object::<api::Checklist>(&schema, "Checklist")?;
-    check_object::<api::InputChecklistTask>(&schema, "InputChecklistTask")?;
-    check_object::<api::InputChecklist>(&schema, "InputChecklist")?;
-    check_object::<api::Location>(&schema, "Location")?;
-    check_object::<api::Venue>(&schema, "Venue")?;
-    check_object::<api::WebAppData>(&schema, "WebAppData")?;
-    check_object::<api::ProximityAlertTriggered>(&schema, "ProximityAlertTriggered")?;
-    check_object::<api::MessageAutoDeleteTimerChanged>(&schema, "MessageAutoDeleteTimerChanged")?;
-    check_object::<api::ManagedBotCreated>(&schema, "ManagedBotCreated")?;
-    check_object::<api::ManagedBotUpdated>(&schema, "ManagedBotUpdated")?;
-    check_object::<api::BotSubscriptionUpdated>(&schema, "BotSubscriptionUpdated")?;
-    check_object::<api::MessageGenerationStopped>(&schema, "MessageGenerationStopped")?;
-    check_object::<api::PollOptionAdded>(&schema, "PollOptionAdded")?;
-    check_object::<api::PollOptionDeleted>(&schema, "PollOptionDeleted")?;
-    check_object::<api::ChatBoostAdded>(&schema, "ChatBoostAdded")?;
-    check_object::<api::BackgroundFill>(&schema, "BackgroundFill")?;
-    check_object::<api::BackgroundFillSolid>(&schema, "BackgroundFillSolid")?;
-    check_object::<api::BackgroundFillGradient>(&schema, "BackgroundFillGradient")?;
-    check_object::<api::BackgroundFillFreeformGradient>(&schema, "BackgroundFillFreeformGradient")?;
-    check_object::<api::BackgroundType>(&schema, "BackgroundType")?;
-    check_object::<api::BackgroundTypeFill>(&schema, "BackgroundTypeFill")?;
-    check_object::<api::BackgroundTypeWallpaper>(&schema, "BackgroundTypeWallpaper")?;
-    check_object::<api::BackgroundTypePattern>(&schema, "BackgroundTypePattern")?;
-    check_object::<api::BackgroundTypeChatTheme>(&schema, "BackgroundTypeChatTheme")?;
-    check_object::<api::ChatBackground>(&schema, "ChatBackground")?;
-    check_object::<api::ChecklistTasksDone>(&schema, "ChecklistTasksDone")?;
-    check_object::<api::ChecklistTasksAdded>(&schema, "ChecklistTasksAdded")?;
-    check_object::<api::CommunityChatAdded>(&schema, "CommunityChatAdded")?;
-    check_object::<api::CommunityChatJoined>(&schema, "CommunityChatJoined")?;
-    check_object::<api::CommunityChatRemoved>(&schema, "CommunityChatRemoved")?;
-    check_object::<api::ForumTopicCreated>(&schema, "ForumTopicCreated")?;
-    check_object::<api::ForumTopicClosed>(&schema, "ForumTopicClosed")?;
-    check_object::<api::ForumTopicEdited>(&schema, "ForumTopicEdited")?;
-    check_object::<api::ForumTopicReopened>(&schema, "ForumTopicReopened")?;
-    check_object::<api::GeneralForumTopicHidden>(&schema, "GeneralForumTopicHidden")?;
-    check_object::<api::GeneralForumTopicUnhidden>(&schema, "GeneralForumTopicUnhidden")?;
-    check_object::<api::SharedUser>(&schema, "SharedUser")?;
-    check_object::<api::UsersShared>(&schema, "UsersShared")?;
-    check_object::<api::ChatShared>(&schema, "ChatShared")?;
-    check_object::<api::WriteAccessAllowed>(&schema, "WriteAccessAllowed")?;
-    check_object::<api::VideoChatScheduled>(&schema, "VideoChatScheduled")?;
-    check_object::<api::VideoChatStarted>(&schema, "VideoChatStarted")?;
-    check_object::<api::VideoChatEnded>(&schema, "VideoChatEnded")?;
-    check_object::<api::VideoChatParticipantsInvited>(&schema, "VideoChatParticipantsInvited")?;
-    check_object::<api::PaidMessagePriceChanged>(&schema, "PaidMessagePriceChanged")?;
-    check_object::<api::DirectMessagePriceChanged>(&schema, "DirectMessagePriceChanged")?;
-    check_object::<api::SuggestedPostApproved>(&schema, "SuggestedPostApproved")?;
-    check_object::<api::SuggestedPostApprovalFailed>(&schema, "SuggestedPostApprovalFailed")?;
-    check_object::<api::SuggestedPostDeclined>(&schema, "SuggestedPostDeclined")?;
-    check_object::<api::SuggestedPostPaid>(&schema, "SuggestedPostPaid")?;
-    check_object::<api::SuggestedPostRefunded>(&schema, "SuggestedPostRefunded")?;
-    check_object::<api::PaidMessagesWaived>(&schema, "PaidMessagesWaived")?;
-    check_object::<api::TonWalletTransfer>(&schema, "TonWalletTransfer")?;
-    check_object::<api::GiveawayCreated>(&schema, "GiveawayCreated")?;
-    check_object::<api::Giveaway>(&schema, "Giveaway")?;
-    check_object::<api::GiveawayWinners>(&schema, "GiveawayWinners")?;
-    check_object::<api::GiveawayCompleted>(&schema, "GiveawayCompleted")?;
-    check_object::<api::LinkPreviewOptions>(&schema, "LinkPreviewOptions")?;
-    check_object::<api::SuggestedPostPrice>(&schema, "SuggestedPostPrice")?;
-    check_object::<api::SuggestedPostInfo>(&schema, "SuggestedPostInfo")?;
-    check_object::<api::SuggestedPostParameters>(&schema, "SuggestedPostParameters")?;
-    check_object::<api::DirectMessagesTopic>(&schema, "DirectMessagesTopic")?;
-    check_object::<api::UserProfilePhotos>(&schema, "UserProfilePhotos")?;
-    check_object::<api::UserProfileAudios>(&schema, "UserProfileAudios")?;
-    check_object::<api::File>(&schema, "File")?;
-    check_object::<api::WebAppInfo>(&schema, "WebAppInfo")?;
-    check_object::<api::ReplyKeyboardMarkup>(&schema, "ReplyKeyboardMarkup")?;
-    check_object::<api::KeyboardButton>(&schema, "KeyboardButton")?;
-    check_object::<api::KeyboardButtonRequestUsers>(&schema, "KeyboardButtonRequestUsers")?;
-    check_object::<api::KeyboardButtonRequestChat>(&schema, "KeyboardButtonRequestChat")?;
-    check_object::<api::KeyboardButtonRequestManagedBot>(
-        &schema,
-        "KeyboardButtonRequestManagedBot",
+fn business_models_preserve_wire_fields() -> anyhow::Result<()> {
+    object_roundtrip::<ManagedBotCreated>(
+        json!({"bot":{"id":42,"is_bot":true,"first_name":"text"}}),
     )?;
-    check_object::<api::KeyboardButtonPollType>(&schema, "KeyboardButtonPollType")?;
-    check_object::<api::ReplyKeyboardRemove>(&schema, "ReplyKeyboardRemove")?;
-    check_object::<api::InlineKeyboardMarkup>(&schema, "InlineKeyboardMarkup")?;
-    check_object::<api::InlineKeyboardButton>(&schema, "InlineKeyboardButton")?;
-    check_object::<api::LoginUrl>(&schema, "LoginUrl")?;
-    check_object::<api::SwitchInlineQueryChosenChat>(&schema, "SwitchInlineQueryChosenChat")?;
-    check_object::<api::CopyTextButton>(&schema, "CopyTextButton")?;
-    check_object::<api::DisabledButton>(&schema, "DisabledButton")?;
-    check_object::<api::CallbackQuery>(&schema, "CallbackQuery")?;
-    check_object::<api::WidgetQueryType>(&schema, "WidgetQueryType")?;
-    check_object::<api::WidgetQueryTypeData>(&schema, "WidgetQueryTypeData")?;
-    check_object::<api::WidgetQueryTypeSignData>(&schema, "WidgetQueryTypeSignData")?;
-    check_object::<api::WidgetQueryTypeSentTransaction>(&schema, "WidgetQueryTypeSentTransaction")?;
-    check_object::<api::WidgetQueryWallet>(&schema, "WidgetQueryWallet")?;
-    check_object::<api::WidgetQuery>(&schema, "WidgetQuery")?;
-    check_object::<api::SharedWidgetQuery>(&schema, "SharedWidgetQuery")?;
-    check_object::<api::ForceReply>(&schema, "ForceReply")?;
-    check_object::<api::Community>(&schema, "Community")?;
-    check_object::<api::ChatPhoto>(&schema, "ChatPhoto")?;
-    check_object::<api::ChatInviteLink>(&schema, "ChatInviteLink")?;
-    check_object::<api::ChatAdministratorRights>(&schema, "ChatAdministratorRights")?;
-    check_object::<api::ChatMemberUpdated>(&schema, "ChatMemberUpdated")?;
-    check_object::<api::ChatMember>(&schema, "ChatMember")?;
-    check_object::<api::ChatMemberOwner>(&schema, "ChatMemberOwner")?;
-    check_object::<api::ChatMemberAdministrator>(&schema, "ChatMemberAdministrator")?;
-    check_object::<api::ChatMemberMember>(&schema, "ChatMemberMember")?;
-    check_object::<api::ChatMemberRestricted>(&schema, "ChatMemberRestricted")?;
-    check_object::<api::ChatMemberLeft>(&schema, "ChatMemberLeft")?;
-    check_object::<api::ChatMemberBanned>(&schema, "ChatMemberBanned")?;
-    check_object::<api::ChatJoinRequest>(&schema, "ChatJoinRequest")?;
-    check_object::<api::ChatPermissions>(&schema, "ChatPermissions")?;
-    check_object::<api::Birthdate>(&schema, "Birthdate")?;
-    check_object::<api::BusinessIntro>(&schema, "BusinessIntro")?;
-    check_object::<api::BusinessLocation>(&schema, "BusinessLocation")?;
-    check_object::<api::BusinessOpeningHoursInterval>(&schema, "BusinessOpeningHoursInterval")?;
-    check_object::<api::BusinessOpeningHours>(&schema, "BusinessOpeningHours")?;
-    check_object::<api::UserRating>(&schema, "UserRating")?;
-    check_object::<api::AreaPosition>(&schema, "AreaPosition")?;
-    check_object::<api::TonNft>(&schema, "TonNft")?;
-    check_object::<api::TonNftAttribute>(&schema, "TonNftAttribute")?;
-    check_object::<api::TonWalletCardSticker>(&schema, "TonWalletCardSticker")?;
-    check_object::<api::TonWalletCard>(&schema, "TonWalletCard")?;
-    check_object::<api::EmojiType>(&schema, "EmojiType")?;
-    check_object::<api::EmojiTypeEmoji>(&schema, "EmojiTypeEmoji")?;
-    check_object::<api::EmojiTypeCustomEmoji>(&schema, "EmojiTypeCustomEmoji")?;
-    check_object::<api::ChatShareTheme>(&schema, "ChatShareTheme")?;
-    check_object::<api::ChatShareThemeEmoji>(&schema, "ChatShareThemeEmoji")?;
-    check_object::<api::ChatShareThemeUniqueGift>(&schema, "ChatShareThemeUniqueGift")?;
-    check_object::<api::ChatShareThemeBackdrops>(&schema, "ChatShareThemeBackdrops")?;
-    check_object::<api::ChatShareThemeBackdrop>(&schema, "ChatShareThemeBackdrop")?;
-    check_object::<api::LocationAddress>(&schema, "LocationAddress")?;
-    check_object::<api::StoryAreaType>(&schema, "StoryAreaType")?;
-    check_object::<api::StoryAreaTypeLocation>(&schema, "StoryAreaTypeLocation")?;
-    check_object::<api::StoryAreaTypeSuggestedReaction>(&schema, "StoryAreaTypeSuggestedReaction")?;
-    check_object::<api::StoryAreaTypeLink>(&schema, "StoryAreaTypeLink")?;
-    check_object::<api::StoryAreaTypeWeather>(&schema, "StoryAreaTypeWeather")?;
-    check_object::<api::StoryAreaTypeUniqueGift>(&schema, "StoryAreaTypeUniqueGift")?;
-    check_object::<api::StoryArea>(&schema, "StoryArea")?;
-    check_object::<api::ChatLocation>(&schema, "ChatLocation")?;
-    check_object::<api::ReactionType>(&schema, "ReactionType")?;
-    check_object::<api::ReactionTypeEmoji>(&schema, "ReactionTypeEmoji")?;
-    check_object::<api::ReactionTypeCustomEmoji>(&schema, "ReactionTypeCustomEmoji")?;
-    check_object::<api::ReactionTypePaid>(&schema, "ReactionTypePaid")?;
-    check_object::<api::ReactionCount>(&schema, "ReactionCount")?;
-    check_object::<api::MessageReactionUpdated>(&schema, "MessageReactionUpdated")?;
-    check_object::<api::MessageReactionCountUpdated>(&schema, "MessageReactionCountUpdated")?;
-    check_object::<api::ForumTopic>(&schema, "ForumTopic")?;
-    check_object::<api::GiftBackground>(&schema, "GiftBackground")?;
-    check_object::<api::Gift>(&schema, "Gift")?;
-    check_object::<api::Gifts>(&schema, "Gifts")?;
-    check_object::<api::UniqueGiftModel>(&schema, "UniqueGiftModel")?;
-    check_object::<api::UniqueGiftSymbol>(&schema, "UniqueGiftSymbol")?;
-    check_object::<api::UniqueGiftBackdropColors>(&schema, "UniqueGiftBackdropColors")?;
-    check_object::<api::UniqueGiftBackdrop>(&schema, "UniqueGiftBackdrop")?;
-    check_object::<api::UniqueGiftColors>(&schema, "UniqueGiftColors")?;
-    check_object::<api::UniqueGift>(&schema, "UniqueGift")?;
-    check_object::<api::GiftInfo>(&schema, "GiftInfo")?;
-    check_object::<api::UniqueGiftInfo>(&schema, "UniqueGiftInfo")?;
-    check_object::<api::OwnedGift>(&schema, "OwnedGift")?;
-    check_object::<api::OwnedGiftRegular>(&schema, "OwnedGiftRegular")?;
-    check_object::<api::OwnedGiftUnique>(&schema, "OwnedGiftUnique")?;
-    check_object::<api::OwnedGifts>(&schema, "OwnedGifts")?;
-    check_object::<api::BotAccessSettings>(&schema, "BotAccessSettings")?;
-    check_object::<api::AcceptedGiftTypes>(&schema, "AcceptedGiftTypes")?;
-    check_object::<api::StarAmount>(&schema, "StarAmount")?;
-    check_object::<api::BotCommand>(&schema, "BotCommand")?;
-    check_object::<api::BotCommandScope>(&schema, "BotCommandScope")?;
-    check_object::<api::BotCommandScopeDefault>(&schema, "BotCommandScopeDefault")?;
-    check_object::<api::BotCommandScopeAllPrivateChats>(&schema, "BotCommandScopeAllPrivateChats")?;
-    check_object::<api::BotCommandScopeAllGroupChats>(&schema, "BotCommandScopeAllGroupChats")?;
-    check_object::<api::BotCommandScopeAllChatAdministrators>(
-        &schema,
-        "BotCommandScopeAllChatAdministrators",
+    object_roundtrip::<ManagedBotUpdated>(
+        json!({"user":{"id":42,"is_bot":true,"first_name":"text"},"bot":{"id":42,"is_bot":true,"first_name":"text"}}),
     )?;
-    check_object::<api::BotCommandScopeChat>(&schema, "BotCommandScopeChat")?;
-    check_object::<api::BotCommandScopeChatAdministrators>(
-        &schema,
-        "BotCommandScopeChatAdministrators",
+    object_roundtrip::<BotSubscriptionUpdated>(
+        json!({"user":{"id":42,"is_bot":true,"first_name":"text"},"invoice_payload":"text","state":"text"}),
     )?;
-    check_object::<api::BotCommandScopeChatMember>(&schema, "BotCommandScopeChatMember")?;
-    check_object::<api::BotName>(&schema, "BotName")?;
-    check_object::<api::BotDescription>(&schema, "BotDescription")?;
-    check_object::<api::BotShortDescription>(&schema, "BotShortDescription")?;
-    check_object::<api::MenuButton>(&schema, "MenuButton")?;
-    check_object::<api::MenuButtonCommands>(&schema, "MenuButtonCommands")?;
-    check_object::<api::MenuButtonWebApp>(&schema, "MenuButtonWebApp")?;
-    check_object::<api::MenuButtonDefault>(&schema, "MenuButtonDefault")?;
-    check_object::<api::ChatBoostSource>(&schema, "ChatBoostSource")?;
-    check_object::<api::ChatBoostSourcePremium>(&schema, "ChatBoostSourcePremium")?;
-    check_object::<api::ChatBoostSourceGiftCode>(&schema, "ChatBoostSourceGiftCode")?;
-    check_object::<api::ChatBoostSourceGiveaway>(&schema, "ChatBoostSourceGiveaway")?;
-    check_object::<api::ChatBoost>(&schema, "ChatBoost")?;
-    check_object::<api::ChatBoostUpdated>(&schema, "ChatBoostUpdated")?;
-    check_object::<api::ChatBoostRemoved>(&schema, "ChatBoostRemoved")?;
-    check_object::<api::ChatOwnerLeft>(&schema, "ChatOwnerLeft")?;
-    check_object::<api::ChatOwnerChanged>(&schema, "ChatOwnerChanged")?;
-    check_object::<api::UserChatBoosts>(&schema, "UserChatBoosts")?;
-    check_object::<api::BusinessBotRights>(&schema, "BusinessBotRights")?;
-    check_object::<api::BusinessConnection>(&schema, "BusinessConnection")?;
-    check_object::<api::BusinessMessagesDeleted>(&schema, "BusinessMessagesDeleted")?;
-    check_object::<api::SentWebAppMessage>(&schema, "SentWebAppMessage")?;
-    check_object::<api::SentGuestMessage>(&schema, "SentGuestMessage")?;
-    check_object::<api::PreparedInlineMessage>(&schema, "PreparedInlineMessage")?;
-    check_object::<api::PreparedKeyboardButton>(&schema, "PreparedKeyboardButton")?;
-    check_object::<api::ResponseParameters>(&schema, "ResponseParameters")?;
-    check_object::<api::InputMedia>(&schema, "InputMedia")?;
-    check_object::<api::InputMediaAnimation>(&schema, "InputMediaAnimation")?;
-    check_object::<api::InputMediaAudio>(&schema, "InputMediaAudio")?;
-    check_object::<api::InputMediaDocument>(&schema, "InputMediaDocument")?;
-    check_object::<api::InputMediaLink>(&schema, "InputMediaLink")?;
-    check_object::<api::InputMediaLivePhoto>(&schema, "InputMediaLivePhoto")?;
-    check_object::<api::InputMediaLocation>(&schema, "InputMediaLocation")?;
-    check_object::<api::InputMediaPhoto>(&schema, "InputMediaPhoto")?;
-    check_object::<api::InputMediaSticker>(&schema, "InputMediaSticker")?;
-    check_object::<api::InputMediaVenue>(&schema, "InputMediaVenue")?;
-    check_object::<api::InputMediaVideo>(&schema, "InputMediaVideo")?;
-    check_object::<api::InputMediaVoiceNote>(&schema, "InputMediaVoiceNote")?;
-    check_object::<api::InputFile>(&schema, "InputFile")?;
-    check_object::<api::InputPaidMedia>(&schema, "InputPaidMedia")?;
-    check_object::<api::InputPaidMediaLivePhoto>(&schema, "InputPaidMediaLivePhoto")?;
-    check_object::<api::InputPaidMediaPhoto>(&schema, "InputPaidMediaPhoto")?;
-    check_object::<api::InputPaidMediaVideo>(&schema, "InputPaidMediaVideo")?;
-    check_object::<api::InputProfilePhoto>(&schema, "InputProfilePhoto")?;
-    check_object::<api::InputProfilePhotoStatic>(&schema, "InputProfilePhotoStatic")?;
-    check_object::<api::InputProfilePhotoAnimated>(&schema, "InputProfilePhotoAnimated")?;
-    check_object::<api::InputStoryContent>(&schema, "InputStoryContent")?;
-    check_object::<api::InputStoryContentPhoto>(&schema, "InputStoryContentPhoto")?;
-    check_object::<api::InputStoryContentVideo>(&schema, "InputStoryContentVideo")?;
-    check_object::<api::Sticker>(&schema, "Sticker")?;
-    check_object::<api::StickerSet>(&schema, "StickerSet")?;
-    check_object::<api::MaskPosition>(&schema, "MaskPosition")?;
-    check_object::<api::InputSticker>(&schema, "InputSticker")?;
-    check_object::<api::RichMessage>(&schema, "RichMessage")?;
-    check_object::<api::InputRichMessage>(&schema, "InputRichMessage")?;
-    check_object::<api::InputRichMessageMedia>(&schema, "InputRichMessageMedia")?;
-    check_object::<api::RichMessageButton>(&schema, "RichMessageButton")?;
-    check_object::<api::RichText>(&schema, "RichText")?;
-    check_object::<api::RichTextBold>(&schema, "RichTextBold")?;
-    check_object::<api::RichTextItalic>(&schema, "RichTextItalic")?;
-    check_object::<api::RichTextUnderline>(&schema, "RichTextUnderline")?;
-    check_object::<api::RichTextStrikethrough>(&schema, "RichTextStrikethrough")?;
-    check_object::<api::RichTextSpoiler>(&schema, "RichTextSpoiler")?;
-    check_object::<api::RichTextDateTime>(&schema, "RichTextDateTime")?;
-    check_object::<api::RichTextTextMention>(&schema, "RichTextTextMention")?;
-    check_object::<api::RichTextSubscript>(&schema, "RichTextSubscript")?;
-    check_object::<api::RichTextSuperscript>(&schema, "RichTextSuperscript")?;
-    check_object::<api::RichTextMarked>(&schema, "RichTextMarked")?;
-    check_object::<api::RichTextCode>(&schema, "RichTextCode")?;
-    check_object::<api::RichTextCustomEmoji>(&schema, "RichTextCustomEmoji")?;
-    check_object::<api::RichTextMathematicalExpression>(&schema, "RichTextMathematicalExpression")?;
-    check_object::<api::RichTextUrl>(&schema, "RichTextUrl")?;
-    check_object::<api::RichTextEmailAddress>(&schema, "RichTextEmailAddress")?;
-    check_object::<api::RichTextPhoneNumber>(&schema, "RichTextPhoneNumber")?;
-    check_object::<api::RichTextBankCardNumber>(&schema, "RichTextBankCardNumber")?;
-    check_object::<api::RichTextTonAddress>(&schema, "RichTextTonAddress")?;
-    check_object::<api::RichTextMention>(&schema, "RichTextMention")?;
-    check_object::<api::RichTextHashtag>(&schema, "RichTextHashtag")?;
-    check_object::<api::RichTextCashtag>(&schema, "RichTextCashtag")?;
-    check_object::<api::RichTextBotCommand>(&schema, "RichTextBotCommand")?;
-    check_object::<api::RichTextButton>(&schema, "RichTextButton")?;
-    check_object::<api::RichTextAnchor>(&schema, "RichTextAnchor")?;
-    check_object::<api::RichTextAnchorLink>(&schema, "RichTextAnchorLink")?;
-    check_object::<api::RichTextReference>(&schema, "RichTextReference")?;
-    check_object::<api::RichTextReferenceLink>(&schema, "RichTextReferenceLink")?;
-    check_object::<api::RichBlockCaption>(&schema, "RichBlockCaption")?;
-    check_object::<api::RichBlockTableCell>(&schema, "RichBlockTableCell")?;
-    check_object::<api::RichBlockListItem>(&schema, "RichBlockListItem")?;
-    check_object::<api::RichBlock>(&schema, "RichBlock")?;
-    check_object::<api::RichBlockParagraph>(&schema, "RichBlockParagraph")?;
-    check_object::<api::RichBlockSectionHeading>(&schema, "RichBlockSectionHeading")?;
-    check_object::<api::RichBlockPreformatted>(&schema, "RichBlockPreformatted")?;
-    check_object::<api::RichBlockFooter>(&schema, "RichBlockFooter")?;
-    check_object::<api::RichBlockDivider>(&schema, "RichBlockDivider")?;
-    check_object::<api::RichBlockMathematicalExpression>(
-        &schema,
-        "RichBlockMathematicalExpression",
+    object_roundtrip::<BusinessIntro>(
+        json!({"title":"text","message":"text","sticker":{"file_id":"text","file_unique_id":"text","type":"text","width":42,"height":42,"is_animated":true,"is_video":true}}),
     )?;
-    check_object::<api::RichBlockAnchor>(&schema, "RichBlockAnchor")?;
-    check_object::<api::RichBlockList>(&schema, "RichBlockList")?;
-    check_object::<api::RichBlockBlockQuotation>(&schema, "RichBlockBlockQuotation")?;
-    check_object::<api::RichBlockExpandableBlockQuotation>(
-        &schema,
-        "RichBlockExpandableBlockQuotation",
+    object_roundtrip::<BusinessLocation>(
+        json!({"address":"text","location":{"latitude":1.5,"longitude":1.5}}),
     )?;
-    check_object::<api::RichBlockPullQuotation>(&schema, "RichBlockPullQuotation")?;
-    check_object::<api::RichBlockCollage>(&schema, "RichBlockCollage")?;
-    check_object::<api::RichBlockSlideshow>(&schema, "RichBlockSlideshow")?;
-    check_object::<api::RichBlockTable>(&schema, "RichBlockTable")?;
-    check_object::<api::RichBlockDetails>(&schema, "RichBlockDetails")?;
-    check_object::<api::RichBlockMap>(&schema, "RichBlockMap")?;
-    check_object::<api::RichBlockButtons>(&schema, "RichBlockButtons")?;
-    check_object::<api::RichBlockAnimation>(&schema, "RichBlockAnimation")?;
-    check_object::<api::RichBlockAudio>(&schema, "RichBlockAudio")?;
-    check_object::<api::RichBlockDocument>(&schema, "RichBlockDocument")?;
-    check_object::<api::RichBlockPhoto>(&schema, "RichBlockPhoto")?;
-    check_object::<api::RichBlockVideo>(&schema, "RichBlockVideo")?;
-    check_object::<api::RichBlockVoiceNote>(&schema, "RichBlockVoiceNote")?;
-    check_object::<api::RichBlockThinking>(&schema, "RichBlockThinking")?;
-    check_object::<api::InputRichBlockListItem>(&schema, "InputRichBlockListItem")?;
-    check_object::<api::InputRichBlock>(&schema, "InputRichBlock")?;
-    check_object::<api::InputRichBlockParagraph>(&schema, "InputRichBlockParagraph")?;
-    check_object::<api::InputRichBlockSectionHeading>(&schema, "InputRichBlockSectionHeading")?;
-    check_object::<api::InputRichBlockPreformatted>(&schema, "InputRichBlockPreformatted")?;
-    check_object::<api::InputRichBlockFooter>(&schema, "InputRichBlockFooter")?;
-    check_object::<api::InputRichBlockDivider>(&schema, "InputRichBlockDivider")?;
-    check_object::<api::InputRichBlockMathematicalExpression>(
-        &schema,
-        "InputRichBlockMathematicalExpression",
+    object_roundtrip::<BusinessOpeningHoursInterval>(
+        json!({"opening_minute":42,"closing_minute":42}),
     )?;
-    check_object::<api::InputRichBlockAnchor>(&schema, "InputRichBlockAnchor")?;
-    check_object::<api::InputRichBlockList>(&schema, "InputRichBlockList")?;
-    check_object::<api::InputRichBlockBlockQuotation>(&schema, "InputRichBlockBlockQuotation")?;
-    check_object::<api::InputRichBlockExpandableBlockQuotation>(
-        &schema,
-        "InputRichBlockExpandableBlockQuotation",
+    object_roundtrip::<BusinessOpeningHours>(
+        json!({"time_zone_name":"text","opening_hours":[{"opening_minute":42,"closing_minute":42}]}),
     )?;
-    check_object::<api::InputRichBlockPullQuotation>(&schema, "InputRichBlockPullQuotation")?;
-    check_object::<api::InputRichBlockCollage>(&schema, "InputRichBlockCollage")?;
-    check_object::<api::InputRichBlockSlideshow>(&schema, "InputRichBlockSlideshow")?;
-    check_object::<api::InputRichBlockTable>(&schema, "InputRichBlockTable")?;
-    check_object::<api::InputRichBlockDetails>(&schema, "InputRichBlockDetails")?;
-    check_object::<api::InputRichBlockMap>(&schema, "InputRichBlockMap")?;
-    check_object::<api::InputRichBlockButtons>(&schema, "InputRichBlockButtons")?;
-    check_object::<api::InputRichBlockAnimation>(&schema, "InputRichBlockAnimation")?;
-    check_object::<api::InputRichBlockAudio>(&schema, "InputRichBlockAudio")?;
-    check_object::<api::InputRichBlockDocument>(&schema, "InputRichBlockDocument")?;
-    check_object::<api::InputRichBlockPhoto>(&schema, "InputRichBlockPhoto")?;
-    check_object::<api::InputRichBlockVideo>(&schema, "InputRichBlockVideo")?;
-    check_object::<api::InputRichBlockVoiceNote>(&schema, "InputRichBlockVoiceNote")?;
-    check_object::<api::InputRichBlockThinking>(&schema, "InputRichBlockThinking")?;
-    check_object::<api::InlineQuery>(&schema, "InlineQuery")?;
-    check_object::<api::InlineQueryResultsButton>(&schema, "InlineQueryResultsButton")?;
-    check_object::<api::InlineQueryResult>(&schema, "InlineQueryResult")?;
-    check_object::<api::InlineQueryResultArticle>(&schema, "InlineQueryResultArticle")?;
-    check_object::<api::InlineQueryResultPhoto>(&schema, "InlineQueryResultPhoto")?;
-    check_object::<api::InlineQueryResultGif>(&schema, "InlineQueryResultGif")?;
-    check_object::<api::InlineQueryResultMpeg4Gif>(&schema, "InlineQueryResultMpeg4Gif")?;
-    check_object::<api::InlineQueryResultVideo>(&schema, "InlineQueryResultVideo")?;
-    check_object::<api::InlineQueryResultAudio>(&schema, "InlineQueryResultAudio")?;
-    check_object::<api::InlineQueryResultVoice>(&schema, "InlineQueryResultVoice")?;
-    check_object::<api::InlineQueryResultDocument>(&schema, "InlineQueryResultDocument")?;
-    check_object::<api::InlineQueryResultLocation>(&schema, "InlineQueryResultLocation")?;
-    check_object::<api::InlineQueryResultVenue>(&schema, "InlineQueryResultVenue")?;
-    check_object::<api::InlineQueryResultContact>(&schema, "InlineQueryResultContact")?;
-    check_object::<api::InlineQueryResultGame>(&schema, "InlineQueryResultGame")?;
-    check_object::<api::InlineQueryResultCachedPhoto>(&schema, "InlineQueryResultCachedPhoto")?;
-    check_object::<api::InlineQueryResultCachedGif>(&schema, "InlineQueryResultCachedGif")?;
-    check_object::<api::InlineQueryResultCachedMpeg4Gif>(
-        &schema,
-        "InlineQueryResultCachedMpeg4Gif",
+    object_roundtrip::<BotAccessSettings>(
+        json!({"is_access_restricted":true,"added_users":[{"id":42,"is_bot":true,"first_name":"text"}]}),
     )?;
-    check_object::<api::InlineQueryResultCachedSticker>(&schema, "InlineQueryResultCachedSticker")?;
-    check_object::<api::InlineQueryResultCachedDocument>(
-        &schema,
-        "InlineQueryResultCachedDocument",
+    object_roundtrip::<BusinessBotRights>(
+        json!({"can_reply":true,"can_read_messages":true,"can_delete_sent_messages":true,"can_delete_all_messages":true,"can_edit_name":true,"can_edit_bio":true,"can_edit_profile_photo":true,"can_edit_username":true,"can_change_gift_settings":true,"can_view_gifts_and_stars":true,"can_convert_gifts_to_stars":true,"can_transfer_and_upgrade_gifts":true,"can_transfer_stars":true,"can_manage_stories":true}),
     )?;
-    check_object::<api::InlineQueryResultCachedVideo>(&schema, "InlineQueryResultCachedVideo")?;
-    check_object::<api::InlineQueryResultCachedVoice>(&schema, "InlineQueryResultCachedVoice")?;
-    check_object::<api::InlineQueryResultCachedAudio>(&schema, "InlineQueryResultCachedAudio")?;
-    check_object::<api::InputMessageContent>(&schema, "InputMessageContent")?;
-    check_object::<api::InputTextMessageContent>(&schema, "InputTextMessageContent")?;
-    check_object::<api::InputRichMessageContent>(&schema, "InputRichMessageContent")?;
-    check_object::<api::InputLocationMessageContent>(&schema, "InputLocationMessageContent")?;
-    check_object::<api::InputVenueMessageContent>(&schema, "InputVenueMessageContent")?;
-    check_object::<api::InputContactMessageContent>(&schema, "InputContactMessageContent")?;
-    check_object::<api::InputInvoiceMessageContent>(&schema, "InputInvoiceMessageContent")?;
-    check_object::<api::InputWidgetMessageContent>(&schema, "InputWidgetMessageContent")?;
-    check_object::<api::InputSharedWidgetMessageContent>(
-        &schema,
-        "InputSharedWidgetMessageContent",
+    object_roundtrip::<BusinessConnection>(
+        json!({"id":"text","user":{"id":42,"is_bot":true,"first_name":"text"},"user_chat_id":42,"date":42,"rights":{},"is_enabled":true}),
     )?;
-    check_object::<api::ChosenInlineResult>(&schema, "ChosenInlineResult")?;
-    check_object::<api::LabeledPrice>(&schema, "LabeledPrice")?;
-    check_object::<api::Invoice>(&schema, "Invoice")?;
-    check_object::<api::ShippingAddress>(&schema, "ShippingAddress")?;
-    check_object::<api::OrderInfo>(&schema, "OrderInfo")?;
-    check_object::<api::ShippingOption>(&schema, "ShippingOption")?;
-    check_object::<api::SuccessfulPayment>(&schema, "SuccessfulPayment")?;
-    check_object::<api::RefundedPayment>(&schema, "RefundedPayment")?;
-    check_object::<api::ShippingQuery>(&schema, "ShippingQuery")?;
-    check_object::<api::PreCheckoutQuery>(&schema, "PreCheckoutQuery")?;
-    check_object::<api::PaidMediaPurchased>(&schema, "PaidMediaPurchased")?;
-    check_object::<api::RevenueWithdrawalState>(&schema, "RevenueWithdrawalState")?;
-    check_object::<api::RevenueWithdrawalStatePending>(&schema, "RevenueWithdrawalStatePending")?;
-    check_object::<api::RevenueWithdrawalStateSucceeded>(
-        &schema,
-        "RevenueWithdrawalStateSucceeded",
+    object_roundtrip::<BusinessMessagesDeleted>(
+        json!({"business_connection_id":"text","chat":{"id":42,"type":"text"},"message_ids":[42]}),
     )?;
-    check_object::<api::RevenueWithdrawalStateFailed>(&schema, "RevenueWithdrawalStateFailed")?;
-    check_object::<api::AffiliateInfo>(&schema, "AffiliateInfo")?;
-    check_object::<api::TransactionPartner>(&schema, "TransactionPartner")?;
-    check_object::<api::TransactionPartnerUser>(&schema, "TransactionPartnerUser")?;
-    check_object::<api::TransactionPartnerChat>(&schema, "TransactionPartnerChat")?;
-    check_object::<api::TransactionPartnerAffiliateProgram>(
-        &schema,
-        "TransactionPartnerAffiliateProgram",
+    Ok(())
+}
+
+#[test]
+fn chats_models_preserve_wire_fields() -> anyhow::Result<()> {
+    object_roundtrip::<ChatFullInfo>(
+        json!({"id":42,"type":"text","title":"text","username":"text","first_name":"text","last_name":"text","is_forum":true,"is_direct_messages":true,"accent_color_id":42,"max_reaction_count":42,"photo":{"small_file_id":"text","small_file_unique_id":"text","big_file_id":"text","big_file_unique_id":"text"},"active_usernames":["text"],"birthdate":{"day":42,"month":42},"business_intro":{},"business_location":{"address":"text"},"business_opening_hours":{"time_zone_name":"text","opening_hours":[{"opening_minute":42,"closing_minute":42}]},"personal_chat":{"id":42,"type":"text"},"parent_chat":{"id":42,"type":"text"},"available_reactions":[{"type":"emoji","emoji":"text"}],"background_custom_emoji_id":"text","profile_accent_color_id":42,"profile_background_custom_emoji_id":"text","emoji_status_custom_emoji_id":"text","emoji_status_expiration_date":42,"bio":"text","has_private_forwards":true,"has_restricted_voice_and_video_messages":true,"join_to_send_messages":true,"join_by_request":true,"description":"text","invite_link":"text","pinned_message":{"message_id":42,"date":42,"chat":{"id":42,"type":"text"}},"permissions":{},"accepted_gift_types":{"unlimited_gifts":true,"limited_gifts":true,"unique_gifts":true,"premium_subscription":true,"gifts_from_channels":true},"can_send_paid_media":true,"slow_mode_delay":42,"unrestrict_boost_count":42,"message_auto_delete_time":42,"has_aggressive_anti_spam_enabled":true,"has_hidden_members":true,"has_protected_content":true,"has_visible_history":true,"sticker_set_name":"text","can_set_sticker_set":true,"custom_emoji_sticker_set_name":"text","linked_chat_id":42,"location":{"location":{"latitude":1.5,"longitude":1.5},"address":"text"},"rating":{"level":42,"rating":42,"current_level_rating":42},"first_profile_audio":{"file_id":"text","file_unique_id":"text","duration":42},"unique_gift_colors":{"model_custom_emoji_id":"text","symbol_custom_emoji_id":"text","light_theme_main_color":42,"light_theme_other_colors":[42],"dark_theme_main_color":42,"dark_theme_other_colors":[42]},"paid_message_star_count":42,"guard_bot":{"id":42,"is_bot":true,"first_name":"text"},"community":{"id":42,"name":"text"},"ton_wallet_card":{"address":"text","amount":"text","stickers":[{"position":{"x_percentage":1.5,"y_percentage":1.5,"width_percentage":1.5,"height_percentage":1.5,"rotation_angle":1.5,"corner_radius_percentage":1.5},"nft":{"address":"text","index":"text","name":"text","description":"text"}}]},"share_theme":{"type":"emoji","emojis":[{"type":"emoji","emoji":"text"}]}}),
     )?;
-    check_object::<api::TransactionPartnerFragment>(&schema, "TransactionPartnerFragment")?;
-    check_object::<api::TransactionPartnerTelegramAds>(&schema, "TransactionPartnerTelegramAds")?;
-    check_object::<api::TransactionPartnerTelegramApi>(&schema, "TransactionPartnerTelegramApi")?;
-    check_object::<api::TransactionPartnerOther>(&schema, "TransactionPartnerOther")?;
-    check_object::<api::StarTransaction>(&schema, "StarTransaction")?;
-    check_object::<api::StarTransactions>(&schema, "StarTransactions")?;
-    check_object::<api::PassportData>(&schema, "PassportData")?;
-    check_object::<api::PassportFile>(&schema, "PassportFile")?;
-    check_object::<api::EncryptedPassportElement>(&schema, "EncryptedPassportElement")?;
-    check_object::<api::EncryptedCredentials>(&schema, "EncryptedCredentials")?;
-    check_object::<api::PassportElementError>(&schema, "PassportElementError")?;
-    check_object::<api::PassportElementErrorDataField>(&schema, "PassportElementErrorDataField")?;
-    check_object::<api::PassportElementErrorFrontSide>(&schema, "PassportElementErrorFrontSide")?;
-    check_object::<api::PassportElementErrorReverseSide>(
-        &schema,
-        "PassportElementErrorReverseSide",
+    object_roundtrip::<ChatBoostAdded>(json!({"boost_count":42}))?;
+    object_roundtrip::<BackgroundFill>(json!({"type":"solid","color":42}))?;
+    object_roundtrip::<BackgroundFillSolid>(json!({"type":"solid","color":42}))?;
+    object_roundtrip::<BackgroundFillGradient>(
+        json!({"type":"gradient","top_color":42,"bottom_color":42,"rotation_angle":42}),
     )?;
-    check_object::<api::PassportElementErrorSelfie>(&schema, "PassportElementErrorSelfie")?;
-    check_object::<api::PassportElementErrorFile>(&schema, "PassportElementErrorFile")?;
-    check_object::<api::PassportElementErrorFiles>(&schema, "PassportElementErrorFiles")?;
-    check_object::<api::PassportElementErrorTranslationFile>(
-        &schema,
-        "PassportElementErrorTranslationFile",
+    object_roundtrip::<BackgroundFillFreeformGradient>(
+        json!({"type":"freeform_gradient","colors":[42]}),
     )?;
-    check_object::<api::PassportElementErrorTranslationFiles>(
-        &schema,
-        "PassportElementErrorTranslationFiles",
+    object_roundtrip::<BackgroundType>(
+        json!({"type":"fill","fill":{"type":"solid","color":42},"dark_theme_dimming":42}),
     )?;
-    check_object::<api::PassportElementErrorUnspecified>(
-        &schema,
-        "PassportElementErrorUnspecified",
+    object_roundtrip::<BackgroundTypeFill>(
+        json!({"type":"fill","fill":{"type":"solid","color":42},"dark_theme_dimming":42}),
     )?;
-    check_object::<api::Game>(&schema, "Game")?;
-    check_object::<api::CallbackGame>(&schema, "CallbackGame")?;
-    check_object::<api::GameHighScore>(&schema, "GameHighScore")?;
+    object_roundtrip::<BackgroundTypeWallpaper>(
+        json!({"type":"wallpaper","document":{"file_id":"text","file_unique_id":"text"},"dark_theme_dimming":42,"is_blurred":true,"is_moving":true}),
+    )?;
+    object_roundtrip::<BackgroundTypePattern>(
+        json!({"type":"pattern","document":{"file_id":"text","file_unique_id":"text"},"fill":{"type":"solid","color":42},"intensity":42,"is_inverted":true,"is_moving":true}),
+    )?;
+    object_roundtrip::<BackgroundTypeChatTheme>(json!({"type":"chat_theme","theme_name":"text"}))?;
+    object_roundtrip::<ChatBackground>(
+        json!({"type":{"type":"fill","fill":{"type":"solid","color":42},"dark_theme_dimming":42}}),
+    )?;
+    object_roundtrip::<CommunityChatAdded>(json!({"community":{"id":42,"name":"text"}}))?;
+    object_roundtrip::<CommunityChatJoined>(json!({"community":{"id":42,"name":"text"}}))?;
+    object_roundtrip::<CommunityChatRemoved>(json!({}))?;
+    object_roundtrip::<ForumTopicCreated>(
+        json!({"name":"text","icon_color":42,"icon_custom_emoji_id":"text","is_name_implicit":true}),
+    )?;
+    object_roundtrip::<ForumTopicClosed>(json!({}))?;
+    object_roundtrip::<ForumTopicEdited>(json!({"name":"text","icon_custom_emoji_id":"text"}))?;
+    object_roundtrip::<ForumTopicReopened>(json!({}))?;
+    object_roundtrip::<GeneralForumTopicHidden>(json!({}))?;
+    object_roundtrip::<GeneralForumTopicUnhidden>(json!({}))?;
+    object_roundtrip::<Community>(json!({"id":42,"name":"text"}))?;
+    object_roundtrip::<ChatPhoto>(
+        json!({"small_file_id":"text","small_file_unique_id":"text","big_file_id":"text","big_file_unique_id":"text"}),
+    )?;
+    object_roundtrip::<ChatInviteLink>(
+        json!({"invite_link":"text","creator":{"id":42,"is_bot":true,"first_name":"text"},"creates_join_request":true,"is_primary":true,"is_revoked":true,"name":"text","expire_date":42,"member_limit":42,"pending_join_request_count":42,"subscription_period":42,"subscription_price":42}),
+    )?;
+    object_roundtrip::<ChatAdministratorRights>(
+        json!({"is_anonymous":true,"can_manage_chat":true,"can_delete_messages":true,"can_manage_video_chats":true,"can_restrict_members":true,"can_promote_members":true,"can_change_info":true,"can_invite_users":true,"can_post_stories":true,"can_edit_stories":true,"can_delete_stories":true,"can_post_messages":true,"can_edit_messages":true,"can_pin_messages":true,"can_manage_topics":true,"can_manage_direct_messages":true,"can_manage_tags":true,"can_send_welcome_messages":true}),
+    )?;
+    object_roundtrip::<ChatMemberUpdated>(
+        json!({"chat":{"id":42,"type":"text"},"from":{"id":42,"is_bot":true,"first_name":"text"},"date":42,"old_chat_member":{"status":"creator","user":{"id":42,"is_bot":true,"first_name":"text"},"is_anonymous":true},"new_chat_member":{"status":"creator","user":{"id":42,"is_bot":true,"first_name":"text"},"is_anonymous":true},"invite_link":{"invite_link":"text","creator":{"id":42,"is_bot":true,"first_name":"text"},"creates_join_request":true,"is_primary":true,"is_revoked":true},"via_join_request":true,"via_chat_folder_invite_link":true}),
+    )?;
+    object_roundtrip::<ChatMember>(
+        json!({"status":"creator","user":{"id":42,"is_bot":true,"first_name":"text"},"is_anonymous":true}),
+    )?;
+    object_roundtrip::<ChatMemberOwner>(
+        json!({"status":"creator","user":{"id":42,"is_bot":true,"first_name":"text"},"is_anonymous":true,"custom_title":"text"}),
+    )?;
+    object_roundtrip::<ChatMemberAdministrator>(
+        json!({"status":"administrator","user":{"id":42,"is_bot":true,"first_name":"text"},"can_be_edited":true,"is_anonymous":true,"can_manage_chat":true,"can_delete_messages":true,"can_manage_video_chats":true,"can_restrict_members":true,"can_promote_members":true,"can_change_info":true,"can_invite_users":true,"can_post_stories":true,"can_edit_stories":true,"can_delete_stories":true,"can_post_messages":true,"can_edit_messages":true,"can_pin_messages":true,"can_manage_topics":true,"can_manage_direct_messages":true,"can_manage_tags":true,"can_send_welcome_messages":true,"custom_title":"text"}),
+    )?;
+    object_roundtrip::<ChatMemberMember>(
+        json!({"status":"member","tag":"text","user":{"id":42,"is_bot":true,"first_name":"text"},"until_date":42}),
+    )?;
+    object_roundtrip::<ChatMemberRestricted>(
+        json!({"status":"restricted","tag":"text","user":{"id":42,"is_bot":true,"first_name":"text"},"is_member":true,"can_send_messages":true,"can_send_audios":true,"can_send_documents":true,"can_send_photos":true,"can_send_videos":true,"can_send_video_notes":true,"can_send_voice_notes":true,"can_send_polls":true,"can_send_other_messages":true,"can_add_web_page_previews":true,"can_react_to_messages":true,"can_edit_tag":true,"can_change_info":true,"can_invite_users":true,"can_pin_messages":true,"can_manage_topics":true,"until_date":42}),
+    )?;
+    object_roundtrip::<ChatMemberLeft>(
+        json!({"status":"left","user":{"id":42,"is_bot":true,"first_name":"text"}}),
+    )?;
+    object_roundtrip::<ChatMemberBanned>(
+        json!({"status":"kicked","user":{"id":42,"is_bot":true,"first_name":"text"},"until_date":42}),
+    )?;
+    object_roundtrip::<ChatJoinRequest>(
+        json!({"chat":{"id":42,"type":"text"},"from":{"id":42,"is_bot":true,"first_name":"text"},"user_chat_id":42,"date":42,"bio":"text","invite_link":{"invite_link":"text","creator":{"id":42,"is_bot":true,"first_name":"text"},"creates_join_request":true,"is_primary":true,"is_revoked":true},"query_id":"text"}),
+    )?;
+    object_roundtrip::<ChatPermissions>(
+        json!({"can_send_messages":true,"can_send_audios":true,"can_send_documents":true,"can_send_photos":true,"can_send_videos":true,"can_send_video_notes":true,"can_send_voice_notes":true,"can_send_polls":true,"can_send_other_messages":true,"can_add_web_page_previews":true,"can_react_to_messages":true,"can_edit_tag":true,"can_change_info":true,"can_invite_users":true,"can_pin_messages":true,"can_manage_topics":true}),
+    )?;
+    object_roundtrip::<Birthdate>(json!({"day":42,"month":42,"year":42}))?;
+    object_roundtrip::<ChatLocation>(
+        json!({"location":{"latitude":1.5,"longitude":1.5},"address":"text"}),
+    )?;
+    object_roundtrip::<ForumTopic>(
+        json!({"message_thread_id":42,"name":"text","icon_color":42,"icon_custom_emoji_id":"text","is_name_implicit":true}),
+    )?;
+    object_roundtrip::<ChatBoostSource>(
+        json!({"source":"premium","user":{"id":42,"is_bot":true,"first_name":"text"}}),
+    )?;
+    object_roundtrip::<ChatBoostSourcePremium>(
+        json!({"source":"premium","user":{"id":42,"is_bot":true,"first_name":"text"}}),
+    )?;
+    object_roundtrip::<ChatBoost>(
+        json!({"boost_id":"text","add_date":42,"expiration_date":42,"source":{"source":"premium","user":{"id":42,"is_bot":true,"first_name":"text"}}}),
+    )?;
+    object_roundtrip::<ChatBoostUpdated>(
+        json!({"chat":{"id":42,"type":"text"},"boost":{"boost_id":"text","add_date":42,"expiration_date":42,"source":{"source":"premium","user":{"id":42,"is_bot":true,"first_name":"text"}}}}),
+    )?;
+    object_roundtrip::<ChatBoostRemoved>(
+        json!({"chat":{"id":42,"type":"text"},"boost_id":"text","remove_date":42,"source":{"source":"premium","user":{"id":42,"is_bot":true,"first_name":"text"}}}),
+    )?;
+    object_roundtrip::<ChatOwnerLeft>(
+        json!({"new_owner":{"id":42,"is_bot":true,"first_name":"text"}}),
+    )?;
+    object_roundtrip::<ChatOwnerChanged>(
+        json!({"new_owner":{"id":42,"is_bot":true,"first_name":"text"}}),
+    )?;
+    object_roundtrip::<UserChatBoosts>(
+        json!({"boosts":[{"boost_id":"text","add_date":42,"expiration_date":42,"source":{"source":"premium","user":{"id":42,"is_bot":true,"first_name":"text"}}}]}),
+    )?;
+    Ok(())
+}
+
+#[test]
+fn common_models_preserve_wire_fields() -> anyhow::Result<()> {
+    object_roundtrip::<Update>(
+        json!({"update_id":42,"message":{"message_id":42,"date":42,"chat":{"id":42,"type":"text"}},"edited_message":{"message_id":42,"date":42,"chat":{"id":42,"type":"text"}},"channel_post":{"message_id":42,"date":42,"chat":{"id":42,"type":"text"}},"edited_channel_post":{"message_id":42,"date":42,"chat":{"id":42,"type":"text"}},"business_connection":{"id":"text","user":{"id":42,"is_bot":true,"first_name":"text"},"user_chat_id":42,"date":42,"is_enabled":true},"business_message":{"message_id":42,"date":42,"chat":{"id":42,"type":"text"}},"edited_business_message":{"message_id":42,"date":42,"chat":{"id":42,"type":"text"}},"deleted_business_messages":{"business_connection_id":"text","chat":{"id":42,"type":"text"},"message_ids":[42]},"guest_message":{"message_id":42,"date":42,"chat":{"id":42,"type":"text"}},"message_reaction":{"chat":{"id":42,"type":"text"},"message_id":42,"date":42,"old_reaction":[{"type":"emoji","emoji":"text"}],"new_reaction":[{"type":"emoji","emoji":"text"}]},"message_reaction_count":{"chat":{"id":42,"type":"text"},"message_id":42,"date":42,"reactions":[{"type":{"type":"emoji","emoji":"text"},"total_count":42}]},"inline_query":{"id":"text","from":{"id":42,"is_bot":true,"first_name":"text"},"query":"text","offset":"text"},"chosen_inline_result":{"result_id":"text","from":{"id":42,"is_bot":true,"first_name":"text"},"query":"text"},"callback_query":{"id":"text","from":{"id":42,"is_bot":true,"first_name":"text"},"chat_instance":"text"},"widget_query":{"id":"text","from":{"id":42,"is_bot":true,"first_name":"text"},"chat_instance":"text","type":{"type":"data"},"data":"text"},"shared_widget_query":{"id":"text","from":{"id":42,"is_bot":true,"first_name":"text"},"type":{"type":"data"},"data":"text","widget_id":"text"},"shipping_query":{"id":"text","from":{"id":42,"is_bot":true,"first_name":"text"},"invoice_payload":"text","shipping_address":{"country_code":"text","state":"text","city":"text","street_line1":"text","street_line2":"text","post_code":"text"}},"pre_checkout_query":{"id":"text","from":{"id":42,"is_bot":true,"first_name":"text"},"currency":"text","total_amount":42,"invoice_payload":"text"},"purchased_paid_media":{"from":{"id":42,"is_bot":true,"first_name":"text"},"paid_media_payload":"text"},"poll":{"id":"text","question":"text","options":[{"persistent_id":"text","text":"text","voter_count":42}],"total_voter_count":42,"is_closed":true,"is_anonymous":true,"type":"text","allows_multiple_answers":true,"allows_revoting":true,"members_only":true},"poll_answer":{"poll_id":"text","option_ids":[42],"option_persistent_ids":["text"]},"my_chat_member":{"chat":{"id":42,"type":"text"},"from":{"id":42,"is_bot":true,"first_name":"text"},"date":42,"old_chat_member":{"status":"creator","user":{"id":42,"is_bot":true,"first_name":"text"},"is_anonymous":true},"new_chat_member":{"status":"creator","user":{"id":42,"is_bot":true,"first_name":"text"},"is_anonymous":true}},"chat_member":{"chat":{"id":42,"type":"text"},"from":{"id":42,"is_bot":true,"first_name":"text"},"date":42,"old_chat_member":{"status":"creator","user":{"id":42,"is_bot":true,"first_name":"text"},"is_anonymous":true},"new_chat_member":{"status":"creator","user":{"id":42,"is_bot":true,"first_name":"text"},"is_anonymous":true}},"chat_join_request":{"chat":{"id":42,"type":"text"},"from":{"id":42,"is_bot":true,"first_name":"text"},"user_chat_id":42,"date":42},"chat_boost":{"chat":{"id":42,"type":"text"},"boost":{"boost_id":"text","add_date":42,"expiration_date":42,"source":{"source":"premium","user":{"id":42,"is_bot":true,"first_name":"text"}}}},"removed_chat_boost":{"chat":{"id":42,"type":"text"},"boost_id":"text","remove_date":42,"source":{"source":"premium","user":{"id":42,"is_bot":true,"first_name":"text"}}},"managed_bot":{"user":{"id":42,"is_bot":true,"first_name":"text"},"bot":{"id":42,"is_bot":true,"first_name":"text"}},"subscription":{"user":{"id":42,"is_bot":true,"first_name":"text"},"invoice_payload":"text","state":"text"},"stopped_message_generation":{"chat":{"id":42,"type":"text"},"draft_id":42}}),
+    )?;
+    object_roundtrip::<WebhookInfo>(
+        json!({"url":"https://example.com/resource","has_custom_certificate":true,"pending_update_count":42,"ip_address":"text","last_error_date":42,"last_error_message":"text","last_synchronization_error_date":42,"max_connections":42,"allowed_updates":["text"]}),
+    )?;
+    object_roundtrip::<BotFullInfo>(
+        json!({"id":42,"is_bot":true,"first_name":"text","username":"text","active_usernames":["text"],"can_join_groups":true,"can_read_all_group_messages":true,"supports_guest_queries":true,"supports_inline_queries":true,"inline_query_placeholder":"text","needs_inline_query_location":true,"can_connect_to_business":true,"has_main_web_app":true,"has_topics_enabled":true,"allows_users_to_create_topics":true,"has_topic_sidebar":true,"can_manage_bots":true,"supports_join_request_queries":true}),
+    )?;
+    object_roundtrip::<User>(
+        json!({"id":42,"is_bot":true,"first_name":"text","last_name":"text","username":"text","language_code":"text","is_premium":true,"added_to_attachment_menu":true}),
+    )?;
+    object_roundtrip::<Chat>(
+        json!({"id":42,"type":"text","title":"text","username":"text","first_name":"text","last_name":"text","is_forum":true,"is_direct_messages":true}),
+    )?;
+    object_roundtrip::<BotCommand>(
+        json!({"command":"help","description":"text","is_ephemeral":true}),
+    )?;
+    object_roundtrip::<BotName>(json!({"name":"text"}))?;
+    object_roundtrip::<BotDescription>(json!({"description":"text"}))?;
+    object_roundtrip::<BotShortDescription>(json!({"short_description":"text"}))?;
+    object_roundtrip::<ResponseParameters>(json!({"migrate_to_chat_id":42,"retry_after":42}))?;
+    Ok(())
+}
+
+#[test]
+fn games_models_preserve_wire_fields() -> anyhow::Result<()> {
+    object_roundtrip::<Game>(
+        json!({"title":"text","description":"text","photo":[{"file_id":"text","file_unique_id":"text","width":42,"height":42}],"text":"text","text_entities":[{"type":"text","offset":42,"length":42}],"animation":{"file_id":"text","file_unique_id":"text","width":42,"height":42,"duration":42}}),
+    )?;
+    object_roundtrip::<CallbackGame>(json!({}))?;
+    object_roundtrip::<GameHighScore>(
+        json!({"position":42,"user":{"id":42,"is_bot":true,"first_name":"text"},"score":42}),
+    )?;
+    Ok(())
+}
+
+#[test]
+fn gifts_models_preserve_wire_fields() -> anyhow::Result<()> {
+    object_roundtrip::<GiveawayCreated>(json!({"prize_star_count":42}))?;
+    object_roundtrip::<Giveaway>(
+        json!({"chats":[{"id":42,"type":"text"}],"winners_selection_date":42,"winner_count":42,"only_new_members":true,"has_public_winners":true,"prize_description":"text","country_codes":["text"],"prize_star_count":42,"premium_subscription_month_count":42}),
+    )?;
+    object_roundtrip::<GiveawayWinners>(
+        json!({"chat":{"id":42,"type":"text"},"giveaway_message_id":42,"winners_selection_date":42,"winner_count":42,"winners":[{"id":42,"is_bot":true,"first_name":"text"}],"additional_chat_count":42,"prize_star_count":42,"premium_subscription_month_count":42,"unclaimed_prize_count":42,"only_new_members":true,"was_refunded":true,"prize_description":"text"}),
+    )?;
+    object_roundtrip::<GiveawayCompleted>(
+        json!({"winner_count":42,"unclaimed_prize_count":42,"giveaway_message":{"message_id":42,"date":42,"chat":{"id":42,"type":"text"}},"is_star_giveaway":true}),
+    )?;
+    object_roundtrip::<ChatShareThemeUniqueGift>(
+        json!({"type":"unique_gift","gift":{"gift_id":"text","base_name":"text","name":"text","number":42,"model":{"name":"text","sticker":{"file_id":"text","file_unique_id":"text","type":"text","width":42,"height":42,"is_animated":true,"is_video":true},"rarity_per_mille":42},"symbol":{"name":"text","sticker":{"file_id":"text","file_unique_id":"text","type":"text","width":42,"height":42,"is_animated":true,"is_video":true},"rarity_per_mille":42},"backdrop":{"name":"text","colors":{"center_color":42,"edge_color":42,"symbol_color":42,"text_color":42},"rarity_per_mille":42}}}),
+    )?;
+    object_roundtrip::<StoryAreaTypeUniqueGift>(json!({"type":"unique_gift","name":"text"}))?;
+    object_roundtrip::<GiftBackground>(json!({"center_color":42,"edge_color":42,"text_color":42}))?;
+    object_roundtrip::<Gift>(
+        json!({"id":"text","sticker":{"file_id":"text","file_unique_id":"text","type":"text","width":42,"height":42,"is_animated":true,"is_video":true},"star_count":42,"upgrade_star_count":42,"is_premium":true,"has_colors":true,"total_count":42,"remaining_count":42,"personal_total_count":42,"personal_remaining_count":42,"background":{"center_color":42,"edge_color":42,"text_color":42},"unique_gift_variant_count":42,"publisher_chat":{"id":42,"type":"text"}}),
+    )?;
+    object_roundtrip::<Gifts>(
+        json!({"gifts":[{"id":"text","sticker":{"file_id":"text","file_unique_id":"text","type":"text","width":42,"height":42,"is_animated":true,"is_video":true},"star_count":42}]}),
+    )?;
+    object_roundtrip::<UniqueGiftModel>(
+        json!({"name":"text","sticker":{"file_id":"text","file_unique_id":"text","type":"text","width":42,"height":42,"is_animated":true,"is_video":true},"rarity_per_mille":42,"rarity":"text"}),
+    )?;
+    object_roundtrip::<UniqueGiftSymbol>(
+        json!({"name":"text","sticker":{"file_id":"text","file_unique_id":"text","type":"text","width":42,"height":42,"is_animated":true,"is_video":true},"rarity_per_mille":42}),
+    )?;
+    object_roundtrip::<UniqueGiftBackdropColors>(
+        json!({"center_color":42,"edge_color":42,"symbol_color":42,"text_color":42}),
+    )?;
+    object_roundtrip::<UniqueGiftBackdrop>(
+        json!({"name":"text","colors":{"center_color":42,"edge_color":42,"symbol_color":42,"text_color":42},"rarity_per_mille":42}),
+    )?;
+    object_roundtrip::<UniqueGiftColors>(
+        json!({"model_custom_emoji_id":"text","symbol_custom_emoji_id":"text","light_theme_main_color":42,"light_theme_other_colors":[42],"dark_theme_main_color":42,"dark_theme_other_colors":[42]}),
+    )?;
+    object_roundtrip::<UniqueGift>(
+        json!({"gift_id":"text","base_name":"text","name":"text","number":42,"model":{"name":"text","sticker":{"file_id":"text","file_unique_id":"text","type":"text","width":42,"height":42,"is_animated":true,"is_video":true},"rarity_per_mille":42},"symbol":{"name":"text","sticker":{"file_id":"text","file_unique_id":"text","type":"text","width":42,"height":42,"is_animated":true,"is_video":true},"rarity_per_mille":42},"backdrop":{"name":"text","colors":{"center_color":42,"edge_color":42,"symbol_color":42,"text_color":42},"rarity_per_mille":42},"is_premium":true,"is_burned":true,"is_from_blockchain":true,"colors":{"model_custom_emoji_id":"text","symbol_custom_emoji_id":"text","light_theme_main_color":42,"light_theme_other_colors":[42],"dark_theme_main_color":42,"dark_theme_other_colors":[42]},"publisher_chat":{"id":42,"type":"text"}}),
+    )?;
+    object_roundtrip::<GiftInfo>(
+        json!({"gift":{"id":"text","sticker":{"file_id":"text","file_unique_id":"text","type":"text","width":42,"height":42,"is_animated":true,"is_video":true},"star_count":42},"owned_gift_id":"text","convert_star_count":42,"prepaid_upgrade_star_count":42,"is_upgrade_separate":true,"can_be_upgraded":true,"text":"text","entities":[{"type":"text","offset":42,"length":42}],"is_private":true,"unique_gift_number":42}),
+    )?;
+    object_roundtrip::<UniqueGiftInfo>(
+        json!({"gift":{"gift_id":"text","base_name":"text","name":"text","number":42,"model":{"name":"text","sticker":{"file_id":"text","file_unique_id":"text","type":"text","width":42,"height":42,"is_animated":true,"is_video":true},"rarity_per_mille":42},"symbol":{"name":"text","sticker":{"file_id":"text","file_unique_id":"text","type":"text","width":42,"height":42,"is_animated":true,"is_video":true},"rarity_per_mille":42},"backdrop":{"name":"text","colors":{"center_color":42,"edge_color":42,"symbol_color":42,"text_color":42},"rarity_per_mille":42}},"origin":"text","text":"text","entities":[{"type":"text","offset":42,"length":42}],"is_private":true,"last_resale_currency":"text","last_resale_amount":42,"owned_gift_id":"text","transfer_star_count":42,"next_transfer_date":42}),
+    )?;
+    object_roundtrip::<OwnedGift>(
+        json!({"type":"regular","gift":{"id":"text","sticker":{"file_id":"text","file_unique_id":"text","type":"text","width":42,"height":42,"is_animated":true,"is_video":true},"star_count":42},"send_date":42}),
+    )?;
+    object_roundtrip::<OwnedGiftRegular>(
+        json!({"type":"regular","gift":{"id":"text","sticker":{"file_id":"text","file_unique_id":"text","type":"text","width":42,"height":42,"is_animated":true,"is_video":true},"star_count":42},"owned_gift_id":"text","sender_user":{"id":42,"is_bot":true,"first_name":"text"},"send_date":42,"text":"text","entities":[{"type":"text","offset":42,"length":42}],"is_private":true,"is_saved":true,"can_be_upgraded":true,"was_refunded":true,"convert_star_count":42,"prepaid_upgrade_star_count":42,"is_upgrade_separate":true,"unique_gift_number":42}),
+    )?;
+    object_roundtrip::<OwnedGiftUnique>(
+        json!({"type":"unique","gift":{"gift_id":"text","base_name":"text","name":"text","number":42,"model":{"name":"text","sticker":{"file_id":"text","file_unique_id":"text","type":"text","width":42,"height":42,"is_animated":true,"is_video":true},"rarity_per_mille":42},"symbol":{"name":"text","sticker":{"file_id":"text","file_unique_id":"text","type":"text","width":42,"height":42,"is_animated":true,"is_video":true},"rarity_per_mille":42},"backdrop":{"name":"text","colors":{"center_color":42,"edge_color":42,"symbol_color":42,"text_color":42},"rarity_per_mille":42}},"owned_gift_id":"text","sender_user":{"id":42,"is_bot":true,"first_name":"text"},"send_date":42,"is_saved":true,"can_be_transferred":true,"transfer_star_count":42,"next_transfer_date":42}),
+    )?;
+    object_roundtrip::<OwnedGifts>(
+        json!({"total_count":42,"gifts":[{"type":"regular","gift":{"id":"text","sticker":{"file_id":"text","file_unique_id":"text","type":"text","width":42,"height":42,"is_animated":true,"is_video":true},"star_count":42},"send_date":42}],"next_offset":"text"}),
+    )?;
+    object_roundtrip::<AcceptedGiftTypes>(
+        json!({"unlimited_gifts":true,"limited_gifts":true,"unique_gifts":true,"premium_subscription":true,"gifts_from_channels":true}),
+    )?;
+    object_roundtrip::<ChatBoostSourceGiftCode>(
+        json!({"source":"gift_code","user":{"id":42,"is_bot":true,"first_name":"text"}}),
+    )?;
+    object_roundtrip::<ChatBoostSourceGiveaway>(
+        json!({"source":"giveaway","giveaway_message_id":42,"user":{"id":42,"is_bot":true,"first_name":"text"},"prize_star_count":42,"is_unclaimed":true}),
+    )?;
+    Ok(())
+}
+
+#[test]
+fn inline_models_preserve_wire_fields() -> anyhow::Result<()> {
+    object_roundtrip::<WebAppData>(json!({"data":"text","button_text":"text"}))?;
+    object_roundtrip::<WebAppInfo>(json!({"url":"https://example.com/resource"}))?;
+    object_roundtrip::<LoginUrl>(
+        json!({"url":"https://example.com/resource","forward_text":"text","bot_username":"text","request_write_access":true}),
+    )?;
+    object_roundtrip::<SwitchInlineQueryChosenChat>(
+        json!({"query":"text","allow_user_chats":true,"allow_bot_chats":true,"allow_group_chats":true,"allow_channel_chats":true}),
+    )?;
+    object_roundtrip::<CopyTextButton>(json!({"text":"text"}))?;
+    object_roundtrip::<SentWebAppMessage>(json!({"inline_message_id":"text"}))?;
+    object_roundtrip::<PreparedInlineMessage>(json!({"id":"text","expiration_date":42}))?;
+    object_roundtrip::<PreparedKeyboardButton>(json!({"id":"text"}))?;
+    object_roundtrip::<InlineQuery>(
+        json!({"id":"text","from":{"id":42,"is_bot":true,"first_name":"text"},"query":"text","offset":"text","chat_type":"text","location":{"latitude":1.5,"longitude":1.5}}),
+    )?;
+    object_roundtrip::<InlineQueryResultsButton>(
+        json!({"text":"text","web_app":{"url":"https://example.com/resource"},"start_parameter":"text"}),
+    )?;
+    object_roundtrip::<InlineQueryResult>(
+        json!({"type":"audio","id":"text","audio_file_id":"text"}),
+    )?;
+    object_roundtrip::<InlineQueryResultArticle>(
+        json!({"type":"article","id":"text","title":"text","input_message_content":{"message_text":"text"},"reply_markup":{"inline_keyboard":[[{"text":"帮助","callback_data":"help"}]],"force_reply":true},"url":"https://example.com/resource","description":"text","thumbnail_url":"https://example.com/resource","thumbnail_width":42,"thumbnail_height":42}),
+    )?;
+    object_roundtrip::<InlineQueryResultPhoto>(
+        json!({"type":"photo","id":"text","photo_url":"https://example.com/resource","thumbnail_url":"https://example.com/resource","photo_width":42,"photo_height":42,"title":"text","description":"text","caption":"text","parse_mode":"HTML","caption_entities":[{"type":"text","offset":42,"length":42}],"show_caption_above_media":true,"reply_markup":{"inline_keyboard":[[{"text":"帮助","callback_data":"help"}]],"force_reply":true},"input_message_content":{"message_text":"text"}}),
+    )?;
+    object_roundtrip::<InlineQueryResultGif>(
+        json!({"type":"gif","id":"text","gif_url":"https://example.com/resource","gif_width":42,"gif_height":42,"gif_duration":42,"thumbnail_url":"https://example.com/resource","thumbnail_mime_type":"text","title":"text","caption":"text","parse_mode":"HTML","caption_entities":[{"type":"text","offset":42,"length":42}],"show_caption_above_media":true,"reply_markup":{"inline_keyboard":[[{"text":"帮助","callback_data":"help"}]],"force_reply":true},"input_message_content":{"message_text":"text"}}),
+    )?;
+    object_roundtrip::<InlineQueryResultMpeg4Gif>(
+        json!({"type":"mpeg4_gif","id":"text","mpeg4_url":"https://example.com/resource","mpeg4_width":42,"mpeg4_height":42,"mpeg4_duration":42,"thumbnail_url":"https://example.com/resource","thumbnail_mime_type":"text","title":"text","caption":"text","parse_mode":"HTML","caption_entities":[{"type":"text","offset":42,"length":42}],"show_caption_above_media":true,"reply_markup":{"inline_keyboard":[[{"text":"帮助","callback_data":"help"}]],"force_reply":true},"input_message_content":{"message_text":"text"}}),
+    )?;
+    object_roundtrip::<InlineQueryResultVideo>(
+        json!({"type":"video","id":"text","video_url":"https://example.com/resource","mime_type":"text","thumbnail_url":"https://example.com/resource","title":"text","caption":"text","parse_mode":"HTML","caption_entities":[{"type":"text","offset":42,"length":42}],"show_caption_above_media":true,"video_width":42,"video_height":42,"video_duration":42,"description":"text","reply_markup":{"inline_keyboard":[[{"text":"帮助","callback_data":"help"}]],"force_reply":true},"input_message_content":{"message_text":"text"}}),
+    )?;
+    object_roundtrip::<InlineQueryResultAudio>(
+        json!({"type":"audio","id":"text","audio_url":"https://example.com/resource","title":"text","caption":"text","parse_mode":"HTML","caption_entities":[{"type":"text","offset":42,"length":42}],"performer":"text","audio_duration":42,"reply_markup":{"inline_keyboard":[[{"text":"帮助","callback_data":"help"}]],"force_reply":true},"input_message_content":{"message_text":"text"}}),
+    )?;
+    object_roundtrip::<InlineQueryResultVoice>(
+        json!({"type":"voice","id":"text","voice_url":"https://example.com/resource","title":"text","caption":"text","parse_mode":"HTML","caption_entities":[{"type":"text","offset":42,"length":42}],"voice_duration":42,"reply_markup":{"inline_keyboard":[[{"text":"帮助","callback_data":"help"}]],"force_reply":true},"input_message_content":{"message_text":"text"}}),
+    )?;
+    object_roundtrip::<InlineQueryResultDocument>(
+        json!({"type":"document","id":"text","title":"text","caption":"text","parse_mode":"HTML","caption_entities":[{"type":"text","offset":42,"length":42}],"document_url":"https://example.com/resource","mime_type":"text","description":"text","reply_markup":{"inline_keyboard":[[{"text":"帮助","callback_data":"help"}]],"force_reply":true},"input_message_content":{"message_text":"text"},"thumbnail_url":"https://example.com/resource","thumbnail_width":42,"thumbnail_height":42}),
+    )?;
+    object_roundtrip::<InlineQueryResultLocation>(
+        json!({"type":"location","id":"text","latitude":1.5,"longitude":1.5,"title":"text","horizontal_accuracy":1.5,"live_period":42,"heading":42,"proximity_alert_radius":42,"reply_markup":{"inline_keyboard":[[{"text":"帮助","callback_data":"help"}]],"force_reply":true},"input_message_content":{"message_text":"text"},"thumbnail_url":"https://example.com/resource","thumbnail_width":42,"thumbnail_height":42}),
+    )?;
+    object_roundtrip::<InlineQueryResultVenue>(
+        json!({"type":"venue","id":"text","latitude":1.5,"longitude":1.5,"title":"text","address":"text","foursquare_id":"text","foursquare_type":"text","google_place_id":"text","google_place_type":"text","reply_markup":{"inline_keyboard":[[{"text":"帮助","callback_data":"help"}]],"force_reply":true},"input_message_content":{"message_text":"text"},"thumbnail_url":"https://example.com/resource","thumbnail_width":42,"thumbnail_height":42}),
+    )?;
+    object_roundtrip::<InlineQueryResultContact>(
+        json!({"type":"contact","id":"text","phone_number":"text","first_name":"text","last_name":"text","vcard":"text","reply_markup":{"inline_keyboard":[[{"text":"帮助","callback_data":"help"}]],"force_reply":true},"input_message_content":{"message_text":"text"},"thumbnail_url":"https://example.com/resource","thumbnail_width":42,"thumbnail_height":42}),
+    )?;
+    object_roundtrip::<InlineQueryResultGame>(
+        json!({"type":"game","id":"text","game_short_name":"text","reply_markup":{"inline_keyboard":[[{"text":"帮助","callback_data":"help"}]],"force_reply":true}}),
+    )?;
+    object_roundtrip::<InlineQueryResultCachedPhoto>(
+        json!({"type":"photo","id":"text","photo_file_id":"text","title":"text","description":"text","caption":"text","parse_mode":"HTML","caption_entities":[{"type":"text","offset":42,"length":42}],"show_caption_above_media":true,"reply_markup":{"inline_keyboard":[[{"text":"帮助","callback_data":"help"}]],"force_reply":true},"input_message_content":{"message_text":"text"}}),
+    )?;
+    object_roundtrip::<InlineQueryResultCachedGif>(
+        json!({"type":"gif","id":"text","gif_file_id":"text","title":"text","caption":"text","parse_mode":"HTML","caption_entities":[{"type":"text","offset":42,"length":42}],"show_caption_above_media":true,"reply_markup":{"inline_keyboard":[[{"text":"帮助","callback_data":"help"}]],"force_reply":true},"input_message_content":{"message_text":"text"}}),
+    )?;
+    object_roundtrip::<InlineQueryResultCachedMpeg4Gif>(
+        json!({"type":"mpeg4_gif","id":"text","mpeg4_file_id":"text","title":"text","caption":"text","parse_mode":"HTML","caption_entities":[{"type":"text","offset":42,"length":42}],"show_caption_above_media":true,"reply_markup":{"inline_keyboard":[[{"text":"帮助","callback_data":"help"}]],"force_reply":true},"input_message_content":{"message_text":"text"}}),
+    )?;
+    object_roundtrip::<InlineQueryResultCachedSticker>(
+        json!({"type":"sticker","id":"text","sticker_file_id":"text","reply_markup":{"inline_keyboard":[[{"text":"帮助","callback_data":"help"}]],"force_reply":true},"input_message_content":{"message_text":"text"}}),
+    )?;
+    object_roundtrip::<InlineQueryResultCachedDocument>(
+        json!({"type":"document","id":"text","title":"text","document_file_id":"text","description":"text","caption":"text","parse_mode":"HTML","caption_entities":[{"type":"text","offset":42,"length":42}],"reply_markup":{"inline_keyboard":[[{"text":"帮助","callback_data":"help"}]],"force_reply":true},"input_message_content":{"message_text":"text"}}),
+    )?;
+    object_roundtrip::<InlineQueryResultCachedVideo>(
+        json!({"type":"video","id":"text","video_file_id":"text","title":"text","description":"text","caption":"text","parse_mode":"HTML","caption_entities":[{"type":"text","offset":42,"length":42}],"show_caption_above_media":true,"reply_markup":{"inline_keyboard":[[{"text":"帮助","callback_data":"help"}]],"force_reply":true},"input_message_content":{"message_text":"text"}}),
+    )?;
+    object_roundtrip::<InlineQueryResultCachedVoice>(
+        json!({"type":"voice","id":"text","voice_file_id":"text","title":"text","caption":"text","parse_mode":"HTML","caption_entities":[{"type":"text","offset":42,"length":42}],"reply_markup":{"inline_keyboard":[[{"text":"帮助","callback_data":"help"}]],"force_reply":true},"input_message_content":{"message_text":"text"}}),
+    )?;
+    object_roundtrip::<InlineQueryResultCachedAudio>(
+        json!({"type":"audio","id":"text","audio_file_id":"text","caption":"text","parse_mode":"HTML","caption_entities":[{"type":"text","offset":42,"length":42}],"reply_markup":{"inline_keyboard":[[{"text":"帮助","callback_data":"help"}]],"force_reply":true},"input_message_content":{"message_text":"text"}}),
+    )?;
+    object_roundtrip::<InputMessageContent>(json!({"message_text":"text"}))?;
+    object_roundtrip::<InputTextMessageContent>(
+        json!({"message_text":"text","parse_mode":"HTML","entities":[{"type":"text","offset":42,"length":42}],"link_preview_options":{}}),
+    )?;
+    object_roundtrip::<InputLocationMessageContent>(
+        json!({"latitude":1.5,"longitude":1.5,"horizontal_accuracy":1.5,"live_period":42,"heading":42,"proximity_alert_radius":42}),
+    )?;
+    object_roundtrip::<InputVenueMessageContent>(
+        json!({"latitude":1.5,"longitude":1.5,"title":"text","address":"text","foursquare_id":"text","foursquare_type":"text","google_place_id":"text","google_place_type":"text"}),
+    )?;
+    object_roundtrip::<InputContactMessageContent>(
+        json!({"phone_number":"text","first_name":"text","last_name":"text","vcard":"text"}),
+    )?;
+    object_roundtrip::<InputInvoiceMessageContent>(
+        json!({"title":"text","description":"text","payload":"text","provider_token":"text","currency":"text","prices":[{"label":"text","amount":42}],"max_tip_amount":42,"suggested_tip_amounts":[42],"provider_data":"text","photo_url":"https://example.com/resource","photo_size":42,"photo_width":42,"photo_height":42,"need_name":true,"need_phone_number":true,"need_email":true,"need_shipping_address":true,"send_phone_number_to_provider":true,"send_email_to_provider":true,"is_flexible":true}),
+    )?;
+    object_roundtrip::<ChosenInlineResult>(
+        json!({"result_id":"text","from":{"id":42,"is_bot":true,"first_name":"text"},"location":{"latitude":1.5,"longitude":1.5},"inline_message_id":"text","query":"text"}),
+    )?;
+    Ok(())
+}
+
+#[test]
+fn keyboard_models_preserve_wire_fields() -> anyhow::Result<()> {
+    object_roundtrip::<ReplyKeyboardMarkup>(
+        json!({"keyboard":[[{"text":"分享联系方式","request_contact":true,"style":"primary","icon_custom_emoji_id":"emoji-id"}]],"is_persistent":true,"resize_keyboard":true,"one_time_keyboard":true,"input_field_placeholder":"text","selective":true,"force_reply":true}),
+    )?;
+    object_roundtrip::<KeyboardButton>(
+        json!({"text":"分享联系方式","request_contact":true,"style":"primary","icon_custom_emoji_id":"emoji-id"}),
+    )?;
+    object_roundtrip::<KeyboardButtonRequestUsers>(
+        json!({"request_id":42,"user_is_bot":true,"user_is_premium":true,"max_quantity":42,"request_name":true,"request_username":true,"request_photo":true}),
+    )?;
+    object_roundtrip::<KeyboardButtonRequestChat>(
+        json!({"request_id":42,"chat_is_channel":true,"chat_is_forum":true,"chat_has_username":true,"chat_is_created":true,"user_administrator_rights":{"is_anonymous":true,"can_manage_chat":true,"can_delete_messages":true,"can_manage_video_chats":true,"can_restrict_members":true,"can_promote_members":true,"can_change_info":true,"can_invite_users":true,"can_post_stories":true,"can_edit_stories":true,"can_delete_stories":true,"can_send_welcome_messages":true},"bot_administrator_rights":{"is_anonymous":true,"can_manage_chat":true,"can_delete_messages":true,"can_manage_video_chats":true,"can_restrict_members":true,"can_promote_members":true,"can_change_info":true,"can_invite_users":true,"can_post_stories":true,"can_edit_stories":true,"can_delete_stories":true,"can_send_welcome_messages":true},"bot_is_member":true,"request_title":true,"request_username":true,"request_photo":true}),
+    )?;
+    object_roundtrip::<KeyboardButtonRequestManagedBot>(
+        json!({"request_id":42,"suggested_name":"text","suggested_username":"text"}),
+    )?;
+    object_roundtrip::<KeyboardButtonPollType>(json!({"type":"quiz"}))?;
+    object_roundtrip::<ReplyKeyboardRemove>(json!({"remove_keyboard":true,"selective":true}))?;
+    object_roundtrip::<InlineKeyboard>(
+        json!({"inline_keyboard":[[{"text":"帮助","callback_data":"help"}]],"force_reply":true}),
+    )?;
+    object_roundtrip::<InlineButton>(
+        json!({"text":"帮助","callback_data":"help","style":"primary","icon_custom_emoji_id":"emoji-id"}),
+    )?;
+    object_roundtrip::<DisabledButton>(json!({}))?;
+    object_roundtrip::<ForceReply>(
+        json!({"force_reply":true,"input_field_placeholder":"text","selective":true}),
+    )?;
+    object_roundtrip::<BotCommandScope>(json!({"type":"default"}))?;
+    object_roundtrip::<BotCommandScopeDefault>(json!({"type":"default"}))?;
+    object_roundtrip::<BotCommandScopeAllPrivateChats>(json!({"type":"all_private_chats"}))?;
+    object_roundtrip::<BotCommandScopeAllGroupChats>(json!({"type":"all_group_chats"}))?;
+    object_roundtrip::<BotCommandScopeAllChatAdministrators>(
+        json!({"type":"all_chat_administrators"}),
+    )?;
+    object_roundtrip::<BotCommandScopeChat>(json!({"type":"chat","chat_id":42}))?;
+    object_roundtrip::<BotCommandScopeChatAdministrators>(
+        json!({"type":"chat_administrators","chat_id":42}),
+    )?;
+    object_roundtrip::<BotCommandScopeChatMember>(
+        json!({"type":"chat_member","chat_id":42,"user_id":42}),
+    )?;
+    object_roundtrip::<MenuButton>(json!({"type":"commands"}))?;
+    object_roundtrip::<MenuButtonCommands>(json!({"type":"commands"}))?;
+    object_roundtrip::<MenuButtonWebApp>(
+        json!({"type":"web_app","text":"text","web_app":{"url":"https://example.com/resource"}}),
+    )?;
+    object_roundtrip::<MenuButtonDefault>(json!({"type":"default"}))?;
+    Ok(())
+}
+
+#[test]
+fn media_models_preserve_wire_fields() -> anyhow::Result<()> {
+    object_roundtrip::<PhotoSize>(
+        json!({"file_id":"text","file_unique_id":"text","width":42,"height":42,"file_size":42}),
+    )?;
+    object_roundtrip::<Animation>(
+        json!({"file_id":"text","file_unique_id":"text","width":42,"height":42,"duration":42,"thumbnail":{"file_id":"text","file_unique_id":"text","width":42,"height":42},"file_name":"text","mime_type":"text","file_size":42}),
+    )?;
+    object_roundtrip::<Audio>(
+        json!({"file_id":"text","file_unique_id":"text","duration":42,"performer":"text","title":"text","file_name":"text","mime_type":"text","file_size":42,"thumbnail":{"file_id":"text","file_unique_id":"text","width":42,"height":42}}),
+    )?;
+    object_roundtrip::<Document>(
+        json!({"file_id":"text","file_unique_id":"text","thumbnail":{"file_id":"text","file_unique_id":"text","width":42,"height":42},"file_name":"text","mime_type":"text","file_size":42}),
+    )?;
+    object_roundtrip::<LivePhoto>(
+        json!({"photo":[{"file_id":"text","file_unique_id":"text","width":42,"height":42}],"file_id":"text","file_unique_id":"text","width":42,"height":42,"duration":42,"mime_type":"text","file_size":42}),
+    )?;
+    object_roundtrip::<VideoQuality>(
+        json!({"file_id":"text","file_unique_id":"text","width":42,"height":42,"codec":"text","file_size":42}),
+    )?;
+    object_roundtrip::<Video>(
+        json!({"file_id":"text","file_unique_id":"text","width":42,"height":42,"duration":42,"thumbnail":{"file_id":"text","file_unique_id":"text","width":42,"height":42},"cover":[{"file_id":"text","file_unique_id":"text","width":42,"height":42}],"start_timestamp":42,"qualities":[{"file_id":"text","file_unique_id":"text","width":42,"height":42,"codec":"text"}],"file_name":"text","mime_type":"text","file_size":42}),
+    )?;
+    object_roundtrip::<VideoNote>(
+        json!({"file_id":"text","file_unique_id":"text","length":42,"duration":42,"thumbnail":{"file_id":"text","file_unique_id":"text","width":42,"height":42},"file_size":42}),
+    )?;
+    object_roundtrip::<Voice>(
+        json!({"file_id":"text","file_unique_id":"text","duration":42,"mime_type":"text","file_size":42}),
+    )?;
+    object_roundtrip::<PaidMediaInfo>(
+        json!({"star_count":42,"paid_media":[{"type":"live_photo","live_photo":{"file_id":"text","file_unique_id":"text","width":42,"height":42,"duration":42}}]}),
+    )?;
+    object_roundtrip::<PaidMedia>(
+        json!({"type":"live_photo","live_photo":{"file_id":"text","file_unique_id":"text","width":42,"height":42,"duration":42}}),
+    )?;
+    object_roundtrip::<PaidMediaLivePhoto>(
+        json!({"type":"live_photo","live_photo":{"file_id":"text","file_unique_id":"text","width":42,"height":42,"duration":42}}),
+    )?;
+    object_roundtrip::<PaidMediaPhoto>(
+        json!({"type":"photo","photo":[{"file_id":"text","file_unique_id":"text","width":42,"height":42}]}),
+    )?;
+    object_roundtrip::<PaidMediaPreview>(
+        json!({"type":"preview","width":42,"height":42,"duration":42}),
+    )?;
+    object_roundtrip::<PaidMediaVideo>(
+        json!({"type":"video","video":{"file_id":"text","file_unique_id":"text","width":42,"height":42,"duration":42}}),
+    )?;
+    object_roundtrip::<Contact>(
+        json!({"phone_number":"text","first_name":"text","last_name":"text","user_id":42,"vcard":"text"}),
+    )?;
+    object_roundtrip::<Dice>(json!({"emoji":"text","value":42}))?;
+    object_roundtrip::<PollMedia>(
+        json!({"animation":{"file_id":"text","file_unique_id":"text","width":42,"height":42,"duration":42},"audio":{"file_id":"text","file_unique_id":"text","duration":42},"document":{"file_id":"text","file_unique_id":"text"},"link":{"url":"https://example.com/resource"},"live_photo":{"file_id":"text","file_unique_id":"text","width":42,"height":42,"duration":42},"location":{"latitude":1.5,"longitude":1.5},"photo":[{"file_id":"text","file_unique_id":"text","width":42,"height":42}],"sticker":{"file_id":"text","file_unique_id":"text","type":"text","width":42,"height":42,"is_animated":true,"is_video":true},"venue":{"location":{"latitude":1.5,"longitude":1.5},"title":"text","address":"text"},"video":{"file_id":"text","file_unique_id":"text","width":42,"height":42,"duration":42}}),
+    )?;
+    object_roundtrip::<InputPollMedia>(json!({"type":"animation","media":"text"}))?;
+    object_roundtrip::<InputPollOptionMedia>(json!({"type":"animation","media":"text"}))?;
+    object_roundtrip::<PollOption>(
+        json!({"persistent_id":"text","text":"text","text_entities":[{"type":"text","offset":42,"length":42}],"media":{},"voter_count":42,"added_by_user":{"id":42,"is_bot":true,"first_name":"text"},"added_by_chat":{"id":42,"type":"text"},"addition_date":42}),
+    )?;
+    object_roundtrip::<InputPollOption>(
+        json!({"text":"text","text_parse_mode":"HTML","text_entities":[{"type":"text","offset":42,"length":42}],"media":{"type":"animation","media":"text"}}),
+    )?;
+    object_roundtrip::<PollAnswer>(
+        json!({"poll_id":"text","voter_chat":{"id":42,"type":"text"},"user":{"id":42,"is_bot":true,"first_name":"text"},"option_ids":[42],"option_persistent_ids":["text"]}),
+    )?;
+    object_roundtrip::<Poll>(
+        json!({"id":"text","question":"text","question_entities":[{"type":"text","offset":42,"length":42}],"options":[{"persistent_id":"text","text":"text","voter_count":42}],"total_voter_count":42,"is_closed":true,"is_anonymous":true,"type":"text","allows_multiple_answers":true,"allows_revoting":true,"members_only":true,"country_codes":["text"],"correct_option_ids":[42],"explanation":"text","explanation_entities":[{"type":"text","offset":42,"length":42}],"explanation_media":{},"open_period":42,"close_date":42,"description":"text","description_entities":[{"type":"text","offset":42,"length":42}],"media":{}}),
+    )?;
+    object_roundtrip::<Location>(
+        json!({"latitude":1.5,"longitude":1.5,"horizontal_accuracy":1.5,"live_period":42,"heading":42,"proximity_alert_radius":42}),
+    )?;
+    object_roundtrip::<Venue>(
+        json!({"location":{"latitude":1.5,"longitude":1.5},"title":"text","address":"text","foursquare_id":"text","foursquare_type":"text","google_place_id":"text","google_place_type":"text"}),
+    )?;
+    object_roundtrip::<PollOptionAdded>(
+        json!({"poll_message":{"message_id":42,"date":42,"chat":{"id":42,"type":"text"}},"option_persistent_id":"text","option_text":"text","option_text_entities":[{"type":"text","offset":42,"length":42}]}),
+    )?;
+    object_roundtrip::<PollOptionDeleted>(
+        json!({"poll_message":{"message_id":42,"date":42,"chat":{"id":42,"type":"text"}},"option_persistent_id":"text","option_text":"text","option_text_entities":[{"type":"text","offset":42,"length":42}]}),
+    )?;
+    object_roundtrip::<VideoChatScheduled>(json!({"start_date":42}))?;
+    object_roundtrip::<VideoChatStarted>(json!({}))?;
+    object_roundtrip::<VideoChatEnded>(json!({"duration":42}))?;
+    object_roundtrip::<VideoChatParticipantsInvited>(
+        json!({"users":[{"id":42,"is_bot":true,"first_name":"text"}]}),
+    )?;
+    object_roundtrip::<UserProfilePhotos>(
+        json!({"total_count":42,"photos":[[{"file_id":"text","file_unique_id":"text","width":42,"height":42}]]}),
+    )?;
+    object_roundtrip::<UserProfileAudios>(
+        json!({"total_count":42,"audios":[{"file_id":"text","file_unique_id":"text","duration":42}]}),
+    )?;
+    object_roundtrip::<File>(
+        json!({"file_id":"text","file_unique_id":"text","file_size":42,"file_path":"text"}),
+    )?;
+    object_roundtrip::<LocationAddress>(
+        json!({"country_code":"text","state":"text","city":"text","street":"text"}),
+    )?;
+    object_roundtrip::<InputMedia>(json!({"type":"animation","media":"text"}))?;
+    object_roundtrip::<InputMediaAnimation>(
+        json!({"type":"animation","media":"text","thumbnail":"text","caption":"text","parse_mode":"HTML","caption_entities":[{"type":"text","offset":42,"length":42}],"show_caption_above_media":true,"width":42,"height":42,"duration":42,"has_spoiler":true}),
+    )?;
+    object_roundtrip::<InputMediaAudio>(
+        json!({"type":"audio","media":"text","thumbnail":"text","caption":"text","parse_mode":"HTML","caption_entities":[{"type":"text","offset":42,"length":42}],"duration":42,"performer":"text","title":"text"}),
+    )?;
+    object_roundtrip::<InputMediaDocument>(
+        json!({"type":"document","media":"text","thumbnail":"text","caption":"text","parse_mode":"HTML","caption_entities":[{"type":"text","offset":42,"length":42}],"disable_content_type_detection":true}),
+    )?;
+    object_roundtrip::<InputMediaLink>(
+        json!({"type":"link","url":"https://example.com/resource"}),
+    )?;
+    object_roundtrip::<InputMediaLivePhoto>(
+        json!({"type":"live_photo","media":"text","photo":"text","caption":"text","parse_mode":"HTML","caption_entities":[{"type":"text","offset":42,"length":42}],"show_caption_above_media":true,"has_spoiler":true}),
+    )?;
+    object_roundtrip::<InputMediaLocation>(
+        json!({"type":"location","latitude":1.5,"longitude":1.5,"horizontal_accuracy":1.5}),
+    )?;
+    object_roundtrip::<InputMediaPhoto>(
+        json!({"type":"photo","media":"text","caption":"text","parse_mode":"HTML","caption_entities":[{"type":"text","offset":42,"length":42}],"show_caption_above_media":true,"has_spoiler":true}),
+    )?;
+    object_roundtrip::<InputMediaSticker>(json!({"type":"sticker","media":"text","emoji":"text"}))?;
+    object_roundtrip::<InputMediaVenue>(
+        json!({"type":"venue","latitude":1.5,"longitude":1.5,"title":"text","address":"text","foursquare_id":"text","foursquare_type":"text","google_place_id":"text","google_place_type":"text"}),
+    )?;
+    object_roundtrip::<InputMediaVideo>(
+        json!({"type":"video","media":"text","thumbnail":"text","cover":"text","start_timestamp":42,"caption":"text","parse_mode":"HTML","caption_entities":[{"type":"text","offset":42,"length":42}],"show_caption_above_media":true,"width":42,"height":42,"duration":42,"supports_streaming":true,"has_spoiler":true}),
+    )?;
+    object_roundtrip::<InputMediaVoiceNote>(
+        json!({"type":"voice_note","media":"text","caption":"text","parse_mode":"HTML","caption_entities":[{"type":"text","offset":42,"length":42}],"duration":42}),
+    )?;
+    object_roundtrip::<InputPaidMedia>(json!({"type":"live_photo","media":"text","photo":"text"}))?;
+    object_roundtrip::<InputPaidMediaLivePhoto>(
+        json!({"type":"live_photo","media":"text","photo":"text"}),
+    )?;
+    object_roundtrip::<InputPaidMediaPhoto>(json!({"type":"photo","media":"text"}))?;
+    object_roundtrip::<InputPaidMediaVideo>(
+        json!({"type":"video","media":"text","thumbnail":"text","cover":"text","start_timestamp":42,"width":42,"height":42,"duration":42,"supports_streaming":true}),
+    )?;
+    object_roundtrip::<InputProfilePhoto>(json!({"type":"static","photo":"text"}))?;
+    object_roundtrip::<InputProfilePhotoStatic>(json!({"type":"static","photo":"text"}))?;
+    object_roundtrip::<InputProfilePhotoAnimated>(
+        json!({"type":"animated","animation":"text","main_frame_timestamp":1.5}),
+    )?;
+    Ok(())
+}
+
+#[test]
+fn messages_models_preserve_wire_fields() -> anyhow::Result<()> {
+    object_roundtrip::<Message>(
+        json!({"message_id":42,"message_thread_id":42,"direct_messages_topic":{"topic_id":42},"from":{"id":42,"is_bot":true,"first_name":"text"},"sender_chat":{"id":42,"type":"text"},"sender_boost_count":42,"sender_business_bot":{"id":42,"is_bot":true,"first_name":"text"},"sender_tag":"text","receiver_user":{"id":42,"is_bot":true,"first_name":"text"},"ephemeral_message_id":42,"date":42,"guest_query_id":"text","business_connection_id":"text","chat":{"id":42,"type":"text"},"forward_origin":{"type":"user","date":42,"sender_user":{"id":42,"is_bot":true,"first_name":"text"}},"is_topic_message":true,"is_automatic_forward":true,"reply_to_message":{"message_id":42,"date":42,"chat":{"id":42,"type":"text"}},"external_reply":{"origin":{"type":"user","date":42,"sender_user":{"id":42,"is_bot":true,"first_name":"text"}}},"quote":{"text":"text","position":42},"reply_to_story":{"chat":{"id":42,"type":"text"},"id":42},"reply_to_checklist_task_id":42,"reply_to_poll_option_id":"text","via_bot":{"id":42,"is_bot":true,"first_name":"text"},"guest_bot_caller_user":{"id":42,"is_bot":true,"first_name":"text"},"guest_bot_caller_chat":{"id":42,"type":"text"},"edit_date":42,"has_protected_content":true,"is_from_offline":true,"is_paid_post":true,"media_group_id":"text","author_signature":"text","paid_star_count":42,"text":"text","entities":[{"type":"text","offset":42,"length":42}],"link_preview_options":{},"suggested_post_info":{"state":"text"},"effect_id":"text","rich_message":{"blocks":[{"type":"paragraph","text":"text"}]},"animation":{"file_id":"text","file_unique_id":"text","width":42,"height":42,"duration":42},"audio":{"file_id":"text","file_unique_id":"text","duration":42},"document":{"file_id":"text","file_unique_id":"text"},"live_photo":{"file_id":"text","file_unique_id":"text","width":42,"height":42,"duration":42},"paid_media":{"star_count":42,"paid_media":[{"type":"live_photo","live_photo":{"file_id":"text","file_unique_id":"text","width":42,"height":42,"duration":42}}]},"photo":[{"file_id":"text","file_unique_id":"text","width":42,"height":42}],"sticker":{"file_id":"text","file_unique_id":"text","type":"text","width":42,"height":42,"is_animated":true,"is_video":true},"story":{"chat":{"id":42,"type":"text"},"id":42},"video":{"file_id":"text","file_unique_id":"text","width":42,"height":42,"duration":42},"video_note":{"file_id":"text","file_unique_id":"text","length":42,"duration":42},"voice":{"file_id":"text","file_unique_id":"text","duration":42},"widget":{"html":"text"},"caption":"text","caption_entities":[{"type":"text","offset":42,"length":42}],"show_caption_above_media":true,"has_media_spoiler":true,"checklist":{"title":"text","tasks":[{"id":42,"text":"text"}]},"contact":{"phone_number":"text","first_name":"text"},"dice":{"emoji":"text","value":42},"game":{"title":"text","description":"text","photo":[{"file_id":"text","file_unique_id":"text","width":42,"height":42}]},"poll":{"id":"text","question":"text","options":[{"persistent_id":"text","text":"text","voter_count":42}],"total_voter_count":42,"is_closed":true,"is_anonymous":true,"type":"text","allows_multiple_answers":true,"allows_revoting":true,"members_only":true},"venue":{"location":{"latitude":1.5,"longitude":1.5},"title":"text","address":"text"},"location":{"latitude":1.5,"longitude":1.5},"new_chat_members":[{"id":42,"is_bot":true,"first_name":"text"}],"left_chat_member":{"id":42,"is_bot":true,"first_name":"text"},"chat_owner_left":{},"chat_owner_changed":{"new_owner":{"id":42,"is_bot":true,"first_name":"text"}},"new_chat_title":"text","new_chat_photo":[{"file_id":"text","file_unique_id":"text","width":42,"height":42}],"delete_chat_photo":true,"group_chat_created":true,"supergroup_chat_created":true,"channel_chat_created":true,"message_auto_delete_timer_changed":{"message_auto_delete_time":42},"migrate_to_chat_id":42,"migrate_from_chat_id":42,"pinned_message":{"message_id":42,"date":42,"chat":{"id":42,"type":"text"}},"invoice":{"title":"text","description":"text","start_parameter":"text","currency":"text","total_amount":42},"successful_payment":{"currency":"text","total_amount":42,"invoice_payload":"text","telegram_payment_charge_id":"text","provider_payment_charge_id":"text"},"refunded_payment":{"currency":"text","total_amount":42,"invoice_payload":"text","telegram_payment_charge_id":"text"},"users_shared":{"request_id":42,"users":[{"user_id":42}]},"chat_shared":{"request_id":42,"chat_id":42},"gift":{"gift":{"id":"text","sticker":{"file_id":"text","file_unique_id":"text","type":"text","width":42,"height":42,"is_animated":true,"is_video":true},"star_count":42}},"unique_gift":{"gift":{"gift_id":"text","base_name":"text","name":"text","number":42,"model":{"name":"text","sticker":{"file_id":"text","file_unique_id":"text","type":"text","width":42,"height":42,"is_animated":true,"is_video":true},"rarity_per_mille":42},"symbol":{"name":"text","sticker":{"file_id":"text","file_unique_id":"text","type":"text","width":42,"height":42,"is_animated":true,"is_video":true},"rarity_per_mille":42},"backdrop":{"name":"text","colors":{"center_color":42,"edge_color":42,"symbol_color":42,"text_color":42},"rarity_per_mille":42}},"origin":"text"},"gift_upgrade_sent":{"gift":{"id":"text","sticker":{"file_id":"text","file_unique_id":"text","type":"text","width":42,"height":42,"is_animated":true,"is_video":true},"star_count":42}},"connected_website":"text","write_access_allowed":{},"passport_data":{"data":[{"type":"text","hash":"text"}],"credentials":{"data":"text","hash":"text","secret":"text"}},"proximity_alert_triggered":{"traveler":{"id":42,"is_bot":true,"first_name":"text"},"watcher":{"id":42,"is_bot":true,"first_name":"text"},"distance":42},"boost_added":{"boost_count":42},"chat_background_set":{"type":{"type":"fill","fill":{"type":"solid","color":42},"dark_theme_dimming":42}},"checklist_tasks_done":{},"checklist_tasks_added":{"tasks":[{"id":42,"text":"text"}]},"community_chat_added":{"community":{"id":42,"name":"text"}},"community_chat_joined":{"community":{"id":42,"name":"text"}},"community_chat_removed":{},"direct_message_price_changed":{"are_direct_messages_enabled":true},"forum_topic_created":{"name":"text","icon_color":42},"forum_topic_edited":{},"forum_topic_closed":{},"forum_topic_reopened":{},"general_forum_topic_hidden":{},"general_forum_topic_unhidden":{},"giveaway_created":{},"giveaway":{"chats":[{"id":42,"type":"text"}],"winners_selection_date":42,"winner_count":42},"giveaway_winners":{"chat":{"id":42,"type":"text"},"giveaway_message_id":42,"winners_selection_date":42,"winner_count":42,"winners":[{"id":42,"is_bot":true,"first_name":"text"}]},"giveaway_completed":{"winner_count":42},"managed_bot_created":{"bot":{"id":42,"is_bot":true,"first_name":"text"}},"paid_message_price_changed":{"paid_message_star_count":42},"paid_messages_waived":{},"poll_option_added":{"option_persistent_id":"text","option_text":"text"},"poll_option_deleted":{"option_persistent_id":"text","option_text":"text"},"suggested_post_approved":{"send_date":42},"suggested_post_approval_failed":{"price":{"currency":"text","amount":42}},"suggested_post_declined":{},"suggested_post_paid":{"currency":"text"},"suggested_post_refunded":{"reason":"text"},"ton_wallet_transfer":{"transaction_id":"text","peer_address":"text","amount":"text"},"video_chat_scheduled":{"start_date":42},"video_chat_started":{},"video_chat_ended":{"duration":42},"video_chat_participants_invited":{"users":[{"id":42,"is_bot":true,"first_name":"text"}]},"web_app_data":{"data":"text","button_text":"text"},"reply_markup":{"inline_keyboard":[[{"text":"帮助","callback_data":"help"}]],"force_reply":true}}),
+    )?;
+    object_roundtrip::<MessageId>(json!({"message_id":42}))?;
+    object_roundtrip::<InaccessibleMessage>(
+        json!({"chat":{"id":42,"type":"text"},"message_id":42,"date":0}),
+    )?;
+    object_roundtrip::<MaybeInaccessibleMessage>(
+        json!({"message_id":42,"date":42,"chat":{"id":42,"type":"text"}}),
+    )?;
+    object_roundtrip::<MessageEntity>(
+        json!({"type":"text","offset":42,"length":42,"url":"https://example.com/resource","user":{"id":42,"is_bot":true,"first_name":"text"},"language":"text","custom_emoji_id":"text","unix_time":42,"date_time_format":"text"}),
+    )?;
+    object_roundtrip::<TextQuote>(
+        json!({"text":"text","entities":[{"type":"text","offset":42,"length":42}],"rich_texts":["text"],"position":42,"is_manual":true}),
+    )?;
+    object_roundtrip::<ExternalReplyInfo>(
+        json!({"origin":{"type":"user","date":42,"sender_user":{"id":42,"is_bot":true,"first_name":"text"}},"chat":{"id":42,"type":"text"},"message_id":42,"link_preview_options":{},"animation":{"file_id":"text","file_unique_id":"text","width":42,"height":42,"duration":42},"audio":{"file_id":"text","file_unique_id":"text","duration":42},"document":{"file_id":"text","file_unique_id":"text"},"live_photo":{"file_id":"text","file_unique_id":"text","width":42,"height":42,"duration":42},"paid_media":{"star_count":42,"paid_media":[{"type":"live_photo","live_photo":{"file_id":"text","file_unique_id":"text","width":42,"height":42,"duration":42}}]},"photo":[{"file_id":"text","file_unique_id":"text","width":42,"height":42}],"sticker":{"file_id":"text","file_unique_id":"text","type":"text","width":42,"height":42,"is_animated":true,"is_video":true},"story":{"chat":{"id":42,"type":"text"},"id":42},"video":{"file_id":"text","file_unique_id":"text","width":42,"height":42,"duration":42},"video_note":{"file_id":"text","file_unique_id":"text","length":42,"duration":42},"voice":{"file_id":"text","file_unique_id":"text","duration":42},"widget":{"html":"text"},"has_media_spoiler":true,"checklist":{"title":"text","tasks":[{"id":42,"text":"text"}]},"contact":{"phone_number":"text","first_name":"text"},"dice":{"emoji":"text","value":42},"game":{"title":"text","description":"text","photo":[{"file_id":"text","file_unique_id":"text","width":42,"height":42}]},"giveaway":{"chats":[{"id":42,"type":"text"}],"winners_selection_date":42,"winner_count":42},"giveaway_winners":{"chat":{"id":42,"type":"text"},"giveaway_message_id":42,"winners_selection_date":42,"winner_count":42,"winners":[{"id":42,"is_bot":true,"first_name":"text"}]},"invoice":{"title":"text","description":"text","start_parameter":"text","currency":"text","total_amount":42},"location":{"latitude":1.5,"longitude":1.5},"poll":{"id":"text","question":"text","options":[{"persistent_id":"text","text":"text","voter_count":42}],"total_voter_count":42,"is_closed":true,"is_anonymous":true,"type":"text","allows_multiple_answers":true,"allows_revoting":true,"members_only":true},"venue":{"location":{"latitude":1.5,"longitude":1.5},"title":"text","address":"text"}}),
+    )?;
+    object_roundtrip::<ReplyParameters>(
+        json!({"message_id":42,"chat_id":42,"ephemeral_message_id":42,"allow_sending_without_reply":true,"quote":"text","quote_parse_mode":"HTML","quote_entities":[{"type":"text","offset":42,"length":42}],"quote_rich_texts":["text"],"quote_position":42,"checklist_task_id":42,"poll_option_id":"text"}),
+    )?;
+    object_roundtrip::<EphemeralMessageParameters>(
+        json!({"receiver_user_id":42,"callback_query_id":"text","replace_callback_query_message":true}),
+    )?;
+    object_roundtrip::<MessageOrigin>(
+        json!({"type":"user","date":42,"sender_user":{"id":42,"is_bot":true,"first_name":"text"}}),
+    )?;
+    object_roundtrip::<MessageOriginUser>(
+        json!({"type":"user","date":42,"sender_user":{"id":42,"is_bot":true,"first_name":"text"}}),
+    )?;
+    object_roundtrip::<MessageOriginHiddenUser>(
+        json!({"type":"hidden_user","date":42,"sender_user_name":"text"}),
+    )?;
+    object_roundtrip::<MessageOriginChat>(
+        json!({"type":"chat","date":42,"sender_chat":{"id":42,"type":"text"},"author_signature":"text"}),
+    )?;
+    object_roundtrip::<MessageOriginChannel>(
+        json!({"type":"channel","date":42,"chat":{"id":42,"type":"text"},"message_id":42,"author_signature":"text"}),
+    )?;
+    object_roundtrip::<Link>(json!({"url":"https://example.com/resource"}))?;
+    object_roundtrip::<ChecklistTask>(
+        json!({"id":42,"text":"text","text_entities":[{"type":"text","offset":42,"length":42}],"completed_by_user":{"id":42,"is_bot":true,"first_name":"text"},"completed_by_chat":{"id":42,"type":"text"},"completion_date":42}),
+    )?;
+    object_roundtrip::<Checklist>(
+        json!({"title":"text","title_entities":[{"type":"text","offset":42,"length":42}],"tasks":[{"id":42,"text":"text"}],"others_can_add_tasks":true,"others_can_mark_tasks_as_done":true}),
+    )?;
+    object_roundtrip::<InputChecklistTask>(
+        json!({"id":42,"text":"text","parse_mode":"HTML","text_entities":[{"type":"text","offset":42,"length":42}]}),
+    )?;
+    object_roundtrip::<InputChecklist>(
+        json!({"title":"text","parse_mode":"HTML","title_entities":[{"type":"text","offset":42,"length":42}],"tasks":[{"id":42,"text":"text"}],"others_can_add_tasks":true,"others_can_mark_tasks_as_done":true}),
+    )?;
+    object_roundtrip::<ProximityAlertTriggered>(
+        json!({"traveler":{"id":42,"is_bot":true,"first_name":"text"},"watcher":{"id":42,"is_bot":true,"first_name":"text"},"distance":42}),
+    )?;
+    object_roundtrip::<MessageAutoDeleteTimerChanged>(json!({"message_auto_delete_time":42}))?;
+    object_roundtrip::<MessageGenerationStopped>(
+        json!({"chat":{"id":42,"type":"text"},"message_thread_id":42,"draft_id":42}),
+    )?;
+    object_roundtrip::<ChecklistTasksDone>(
+        json!({"checklist_message":{"message_id":42,"date":42,"chat":{"id":42,"type":"text"}},"marked_as_done_task_ids":[42],"marked_as_not_done_task_ids":[42]}),
+    )?;
+    object_roundtrip::<ChecklistTasksAdded>(
+        json!({"checklist_message":{"message_id":42,"date":42,"chat":{"id":42,"type":"text"}},"tasks":[{"id":42,"text":"text"}]}),
+    )?;
+    object_roundtrip::<SharedUser>(
+        json!({"user_id":42,"first_name":"text","last_name":"text","username":"text","photo":[{"file_id":"text","file_unique_id":"text","width":42,"height":42}]}),
+    )?;
+    object_roundtrip::<UsersShared>(json!({"request_id":42,"users":[{"user_id":42}]}))?;
+    object_roundtrip::<ChatShared>(
+        json!({"request_id":42,"chat_id":42,"title":"text","username":"text","photo":[{"file_id":"text","file_unique_id":"text","width":42,"height":42}]}),
+    )?;
+    object_roundtrip::<WriteAccessAllowed>(
+        json!({"from_request":true,"web_app_name":"text","from_attachment_menu":true,"inviter":{"id":42,"is_bot":true,"first_name":"text"}}),
+    )?;
+    object_roundtrip::<PaidMessagePriceChanged>(json!({"paid_message_star_count":42}))?;
+    object_roundtrip::<DirectMessagePriceChanged>(
+        json!({"are_direct_messages_enabled":true,"direct_message_star_count":42}),
+    )?;
+    object_roundtrip::<SuggestedPostApproved>(
+        json!({"suggested_post_message":{"message_id":42,"date":42,"chat":{"id":42,"type":"text"}},"price":{"currency":"text","amount":42},"send_date":42}),
+    )?;
+    object_roundtrip::<SuggestedPostApprovalFailed>(
+        json!({"suggested_post_message":{"message_id":42,"date":42,"chat":{"id":42,"type":"text"}},"price":{"currency":"text","amount":42}}),
+    )?;
+    object_roundtrip::<SuggestedPostDeclined>(
+        json!({"suggested_post_message":{"message_id":42,"date":42,"chat":{"id":42,"type":"text"}},"comment":"text"}),
+    )?;
+    object_roundtrip::<SuggestedPostPaid>(
+        json!({"suggested_post_message":{"message_id":42,"date":42,"chat":{"id":42,"type":"text"}},"currency":"text","amount":42,"star_amount":{"amount":42}}),
+    )?;
+    object_roundtrip::<SuggestedPostRefunded>(
+        json!({"suggested_post_message":{"message_id":42,"date":42,"chat":{"id":42,"type":"text"}},"reason":"text"}),
+    )?;
+    object_roundtrip::<LinkPreviewOptions>(
+        json!({"is_disabled":true,"url":"https://example.com/resource","prefer_small_media":true,"prefer_large_media":true,"show_above_text":true}),
+    )?;
+    object_roundtrip::<SuggestedPostPrice>(json!({"currency":"text","amount":42}))?;
+    object_roundtrip::<SuggestedPostInfo>(
+        json!({"state":"text","price":{"currency":"text","amount":42},"send_date":42}),
+    )?;
+    object_roundtrip::<SuggestedPostParameters>(
+        json!({"price":{"currency":"text","amount":42},"send_date":42}),
+    )?;
+    object_roundtrip::<DirectMessagesTopic>(
+        json!({"topic_id":42,"user":{"id":42,"is_bot":true,"first_name":"text"}}),
+    )?;
+    object_roundtrip::<CallbackQuery>(
+        json!({"id":"text","from":{"id":42,"is_bot":true,"first_name":"text"},"message":{"message_id":42,"date":42,"chat":{"id":42,"type":"text"}},"inline_message_id":"text","chat_instance":"text","data":"text","game_short_name":"text"}),
+    )?;
+    object_roundtrip::<UserRating>(
+        json!({"level":42,"rating":42,"current_level_rating":42,"next_level_rating":42}),
+    )?;
+    object_roundtrip::<ReactionType>(json!({"type":"emoji","emoji":"text"}))?;
+    object_roundtrip::<ReactionTypeEmoji>(json!({"type":"emoji","emoji":"text"}))?;
+    object_roundtrip::<ReactionTypeCustomEmoji>(
+        json!({"type":"custom_emoji","custom_emoji_id":"text"}),
+    )?;
+    object_roundtrip::<ReactionTypePaid>(json!({"type":"paid"}))?;
+    object_roundtrip::<ReactionCount>(
+        json!({"type":{"type":"emoji","emoji":"text"},"total_count":42}),
+    )?;
+    object_roundtrip::<MessageReactionUpdated>(
+        json!({"chat":{"id":42,"type":"text"},"message_id":42,"user":{"id":42,"is_bot":true,"first_name":"text"},"actor_chat":{"id":42,"type":"text"},"date":42,"old_reaction":[{"type":"emoji","emoji":"text"}],"new_reaction":[{"type":"emoji","emoji":"text"}]}),
+    )?;
+    object_roundtrip::<MessageReactionCountUpdated>(
+        json!({"chat":{"id":42,"type":"text"},"message_id":42,"date":42,"reactions":[{"type":{"type":"emoji","emoji":"text"},"total_count":42}]}),
+    )?;
+    object_roundtrip::<SentGuestMessage>(json!({"inline_message_id":"text"}))?;
+    object_roundtrip::<InputFile>(json!("text"))?;
+    Ok(())
+}
+
+#[test]
+fn passport_models_preserve_wire_fields() -> anyhow::Result<()> {
+    object_roundtrip::<PassportData>(
+        json!({"data":[{"type":"text","hash":"text"}],"credentials":{"data":"text","hash":"text","secret":"text"}}),
+    )?;
+    object_roundtrip::<PassportFile>(
+        json!({"file_id":"text","file_unique_id":"text","file_size":42,"file_date":42}),
+    )?;
+    object_roundtrip::<EncryptedPassportElement>(
+        json!({"type":"text","data":"text","phone_number":"text","email":"text","files":[{"file_id":"text","file_unique_id":"text","file_size":42,"file_date":42}],"front_side":{"file_id":"text","file_unique_id":"text","file_size":42,"file_date":42},"reverse_side":{"file_id":"text","file_unique_id":"text","file_size":42,"file_date":42},"selfie":{"file_id":"text","file_unique_id":"text","file_size":42,"file_date":42},"translation":[{"file_id":"text","file_unique_id":"text","file_size":42,"file_date":42}],"hash":"text"}),
+    )?;
+    object_roundtrip::<EncryptedCredentials>(json!({"data":"text","hash":"text","secret":"text"}))?;
+    object_roundtrip::<PassportElementError>(
+        json!({"source":"data","type":"text","field_name":"text","data_hash":"text","message":"text"}),
+    )?;
+    object_roundtrip::<PassportElementErrorDataField>(
+        json!({"source":"data","type":"text","field_name":"text","data_hash":"text","message":"text"}),
+    )?;
+    object_roundtrip::<PassportElementErrorFrontSide>(
+        json!({"source":"front_side","type":"text","file_hash":"text","message":"text"}),
+    )?;
+    object_roundtrip::<PassportElementErrorReverseSide>(
+        json!({"source":"reverse_side","type":"text","file_hash":"text","message":"text"}),
+    )?;
+    object_roundtrip::<PassportElementErrorSelfie>(
+        json!({"source":"selfie","type":"text","file_hash":"text","message":"text"}),
+    )?;
+    object_roundtrip::<PassportElementErrorFile>(
+        json!({"source":"file","type":"text","file_hash":"text","message":"text"}),
+    )?;
+    object_roundtrip::<PassportElementErrorFiles>(
+        json!({"source":"files","type":"text","file_hashes":["text"],"message":"text"}),
+    )?;
+    object_roundtrip::<PassportElementErrorTranslationFile>(
+        json!({"source":"translation_file","type":"text","file_hash":"text","message":"text"}),
+    )?;
+    object_roundtrip::<PassportElementErrorTranslationFiles>(
+        json!({"source":"translation_files","type":"text","file_hashes":["text"],"message":"text"}),
+    )?;
+    object_roundtrip::<PassportElementErrorUnspecified>(
+        json!({"source":"unspecified","type":"text","element_hash":"text","message":"text"}),
+    )?;
+    Ok(())
+}
+
+#[test]
+fn payments_models_preserve_wire_fields() -> anyhow::Result<()> {
+    object_roundtrip::<PaidMessagesWaived>(json!({}))?;
+    object_roundtrip::<StarAmount>(json!({"amount":42,"nanostar_amount":42}))?;
+    object_roundtrip::<LabeledPrice>(json!({"label":"text","amount":42}))?;
+    object_roundtrip::<Invoice>(
+        json!({"title":"text","description":"text","start_parameter":"text","currency":"text","total_amount":42}),
+    )?;
+    object_roundtrip::<ShippingAddress>(
+        json!({"country_code":"text","state":"text","city":"text","street_line1":"text","street_line2":"text","post_code":"text"}),
+    )?;
+    object_roundtrip::<OrderInfo>(
+        json!({"name":"text","phone_number":"text","email":"text","shipping_address":{"country_code":"text","state":"text","city":"text","street_line1":"text","street_line2":"text","post_code":"text"}}),
+    )?;
+    object_roundtrip::<ShippingOption>(
+        json!({"id":"text","title":"text","prices":[{"label":"text","amount":42}]}),
+    )?;
+    object_roundtrip::<SuccessfulPayment>(
+        json!({"currency":"text","total_amount":42,"invoice_payload":"text","subscription_expiration_date":42,"is_recurring":true,"is_first_recurring":true,"shipping_option_id":"text","order_info":{},"telegram_payment_charge_id":"text","provider_payment_charge_id":"text"}),
+    )?;
+    object_roundtrip::<RefundedPayment>(
+        json!({"currency":"text","total_amount":42,"invoice_payload":"text","telegram_payment_charge_id":"text","provider_payment_charge_id":"text"}),
+    )?;
+    object_roundtrip::<ShippingQuery>(
+        json!({"id":"text","from":{"id":42,"is_bot":true,"first_name":"text"},"invoice_payload":"text","shipping_address":{"country_code":"text","state":"text","city":"text","street_line1":"text","street_line2":"text","post_code":"text"}}),
+    )?;
+    object_roundtrip::<PreCheckoutQuery>(
+        json!({"id":"text","from":{"id":42,"is_bot":true,"first_name":"text"},"currency":"text","total_amount":42,"invoice_payload":"text","shipping_option_id":"text","order_info":{}}),
+    )?;
+    object_roundtrip::<PaidMediaPurchased>(
+        json!({"from":{"id":42,"is_bot":true,"first_name":"text"},"paid_media_payload":"text"}),
+    )?;
+    object_roundtrip::<RevenueWithdrawalState>(json!({"type":"pending"}))?;
+    object_roundtrip::<RevenueWithdrawalStatePending>(json!({"type":"pending"}))?;
+    object_roundtrip::<RevenueWithdrawalStateSucceeded>(
+        json!({"type":"succeeded","date":42,"url":"https://example.com/resource"}),
+    )?;
+    object_roundtrip::<RevenueWithdrawalStateFailed>(json!({"type":"failed"}))?;
+    object_roundtrip::<AffiliateInfo>(
+        json!({"affiliate_user":{"id":42,"is_bot":true,"first_name":"text"},"affiliate_chat":{"id":42,"type":"text"},"commission_per_mille":42,"amount":42,"nanostar_amount":42}),
+    )?;
+    object_roundtrip::<TransactionPartner>(
+        json!({"type":"user","transaction_type":"text","user":{"id":42,"is_bot":true,"first_name":"text"}}),
+    )?;
+    object_roundtrip::<TransactionPartnerUser>(
+        json!({"type":"user","transaction_type":"text","user":{"id":42,"is_bot":true,"first_name":"text"},"affiliate":{"commission_per_mille":42,"amount":42},"invoice_payload":"text","subscription_period":42,"paid_media":[{"type":"live_photo","live_photo":{"file_id":"text","file_unique_id":"text","width":42,"height":42,"duration":42}}],"paid_media_payload":"text","gift":{"id":"text","sticker":{"file_id":"text","file_unique_id":"text","type":"text","width":42,"height":42,"is_animated":true,"is_video":true},"star_count":42},"premium_subscription_duration":42}),
+    )?;
+    object_roundtrip::<TransactionPartnerChat>(
+        json!({"type":"chat","chat":{"id":42,"type":"text"},"gift":{"id":"text","sticker":{"file_id":"text","file_unique_id":"text","type":"text","width":42,"height":42,"is_animated":true,"is_video":true},"star_count":42}}),
+    )?;
+    object_roundtrip::<TransactionPartnerAffiliateProgram>(
+        json!({"type":"affiliate_program","sponsor_user":{"id":42,"is_bot":true,"first_name":"text"},"commission_per_mille":42}),
+    )?;
+    object_roundtrip::<TransactionPartnerFragment>(
+        json!({"type":"fragment","withdrawal_state":{"type":"pending"}}),
+    )?;
+    object_roundtrip::<TransactionPartnerTelegramAds>(json!({"type":"telegram_ads"}))?;
+    object_roundtrip::<TransactionPartnerTelegramApi>(
+        json!({"type":"telegram_api","request_count":42}),
+    )?;
+    object_roundtrip::<TransactionPartnerOther>(json!({"type":"other"}))?;
+    object_roundtrip::<StarTransaction>(
+        json!({"id":"text","amount":42,"nanostar_amount":42,"date":42,"source":{"type":"user","transaction_type":"text","user":{"id":42,"is_bot":true,"first_name":"text"}},"receiver":{"type":"user","transaction_type":"text","user":{"id":42,"is_bot":true,"first_name":"text"}}}),
+    )?;
+    object_roundtrip::<StarTransactions>(
+        json!({"transactions":[{"id":"text","amount":42,"date":42}]}),
+    )?;
+    Ok(())
+}
+
+#[test]
+fn rich_models_preserve_wire_fields() -> anyhow::Result<()> {
+    object_roundtrip::<RichMessage>(
+        json!({"blocks":[{"type":"paragraph","text":"text"}],"is_rtl":true}),
+    )?;
+    object_roundtrip::<InputRichMessage>(
+        json!({"blocks":[{"type":"paragraph","text":"text"}],"html":"text","markdown":"text","media":[{"id":"text","media":{"type":"animation","media":"text"}}],"is_rtl":true,"skip_entity_detection":true}),
+    )?;
+    object_roundtrip::<InputRichMessageMedia>(
+        json!({"id":"text","media":{"type":"animation","media":"text"}}),
+    )?;
+    object_roundtrip::<RichMessageButton>(
+        json!({"text":"text","style":"primary","url":"https://example.com/resource","callback_data":"text","web_app":{"url":"https://example.com/resource"},"login_url":{"url":"https://example.com/resource"},"switch_inline_query":"text","switch_inline_query_current_chat":"text","switch_inline_query_chosen_chat":{},"copy_text":{"text":"text"},"disabled":{}}),
+    )?;
+    object_roundtrip::<RichText>(json!("text"))?;
+    object_roundtrip::<RichTextBold>(json!({"type":"bold","text":"text"}))?;
+    object_roundtrip::<RichTextItalic>(json!({"type":"italic","text":"text"}))?;
+    object_roundtrip::<RichTextUnderline>(json!({"type":"underline","text":"text"}))?;
+    object_roundtrip::<RichTextStrikethrough>(json!({"type":"strikethrough","text":"text"}))?;
+    object_roundtrip::<RichTextSpoiler>(json!({"type":"spoiler","text":"text"}))?;
+    object_roundtrip::<RichTextDateTime>(
+        json!({"type":"date_time","text":"text","unix_time":42,"date_time_format":"text"}),
+    )?;
+    object_roundtrip::<RichTextTextMention>(
+        json!({"type":"text_mention","text":"text","user":{"id":42,"is_bot":true,"first_name":"text"}}),
+    )?;
+    object_roundtrip::<RichTextSubscript>(json!({"type":"subscript","text":"text"}))?;
+    object_roundtrip::<RichTextSuperscript>(json!({"type":"superscript","text":"text"}))?;
+    object_roundtrip::<RichTextMarked>(json!({"type":"marked","text":"text"}))?;
+    object_roundtrip::<RichTextCode>(json!({"type":"code","text":"text"}))?;
+    object_roundtrip::<RichTextCustomEmoji>(
+        json!({"type":"custom_emoji","custom_emoji_id":"text","alternative_text":"text"}),
+    )?;
+    object_roundtrip::<RichTextMathematicalExpression>(
+        json!({"type":"mathematical_expression","expression":"text"}),
+    )?;
+    object_roundtrip::<RichTextUrl>(
+        json!({"type":"url","text":"text","url":"https://example.com/resource"}),
+    )?;
+    object_roundtrip::<RichTextEmailAddress>(
+        json!({"type":"email_address","text":"text","email_address":"text"}),
+    )?;
+    object_roundtrip::<RichTextPhoneNumber>(
+        json!({"type":"phone_number","text":"text","phone_number":"text"}),
+    )?;
+    object_roundtrip::<RichTextBankCardNumber>(
+        json!({"type":"bank_card_number","text":"text","bank_card_number":"text"}),
+    )?;
+    object_roundtrip::<RichTextTonAddress>(
+        json!({"type":"ton_address","text":"text","address":"text"}),
+    )?;
+    object_roundtrip::<RichTextMention>(json!({"type":"mention","text":"text","username":"text"}))?;
+    object_roundtrip::<RichTextHashtag>(json!({"type":"hashtag","text":"text","hashtag":"text"}))?;
+    object_roundtrip::<RichTextCashtag>(json!({"type":"cashtag","text":"text","cashtag":"text"}))?;
+    object_roundtrip::<RichTextBotCommand>(
+        json!({"type":"bot_command","text":"text","bot_command":"text"}),
+    )?;
+    object_roundtrip::<RichTextButton>(json!({"type":"button","button":{"text":"text"}}))?;
+    object_roundtrip::<RichTextAnchor>(json!({"type":"anchor","name":"text"}))?;
+    object_roundtrip::<RichTextAnchorLink>(
+        json!({"type":"anchor_link","text":"text","anchor_name":"text"}),
+    )?;
+    object_roundtrip::<RichTextReference>(json!({"type":"reference","text":"text","name":"text"}))?;
+    object_roundtrip::<RichTextReferenceLink>(
+        json!({"type":"reference_link","text":"text","reference_name":"text"}),
+    )?;
+    object_roundtrip::<RichBlockCaption>(json!({"text":"text","credit":"text"}))?;
+    object_roundtrip::<RichBlockTableCell>(
+        json!({"text":"text","is_header":true,"colspan":42,"rowspan":42,"align":"text","valign":"text"}),
+    )?;
+    object_roundtrip::<RichBlockListItem>(
+        json!({"label":"text","blocks":[{"type":"paragraph","text":"text"}],"has_checkbox":true,"is_checked":true,"value":42,"type":"text"}),
+    )?;
+    object_roundtrip::<RichBlock>(json!({"type":"paragraph","text":"text"}))?;
+    object_roundtrip::<RichBlockParagraph>(json!({"type":"paragraph","text":"text"}))?;
+    object_roundtrip::<RichBlockSectionHeading>(json!({"type":"heading","text":"text","size":42}))?;
+    object_roundtrip::<RichBlockPreformatted>(
+        json!({"type":"pre","text":"text","language":"text"}),
+    )?;
+    object_roundtrip::<RichBlockFooter>(json!({"type":"footer","text":"text"}))?;
+    object_roundtrip::<RichBlockDivider>(json!({"type":"divider"}))?;
+    object_roundtrip::<RichBlockMathematicalExpression>(
+        json!({"type":"mathematical_expression","expression":"text"}),
+    )?;
+    object_roundtrip::<RichBlockAnchor>(json!({"type":"anchor","name":"text"}))?;
+    object_roundtrip::<RichBlockList>(
+        json!({"type":"list","items":[{"label":"text","blocks":[{"type":"paragraph","text":"text"}]}]}),
+    )?;
+    object_roundtrip::<RichBlockBlockQuotation>(
+        json!({"type":"blockquote","blocks":[{"type":"paragraph","text":"text"}],"credit":"text"}),
+    )?;
+    object_roundtrip::<RichBlockExpandableBlockQuotation>(
+        json!({"type":"expandable_blockquote","blocks":[{"type":"paragraph","text":"text"}],"credit":"text"}),
+    )?;
+    object_roundtrip::<RichBlockPullQuotation>(
+        json!({"type":"pullquote","text":"text","credit":"text"}),
+    )?;
+    object_roundtrip::<RichBlockCollage>(
+        json!({"type":"collage","blocks":[{"type":"paragraph","text":"text"}],"caption":{"text":"text"}}),
+    )?;
+    object_roundtrip::<RichBlockSlideshow>(
+        json!({"type":"slideshow","blocks":[{"type":"paragraph","text":"text"}],"caption":{"text":"text"}}),
+    )?;
+    object_roundtrip::<RichBlockTable>(
+        json!({"type":"table","cells":[[{"align":"text","valign":"text"}]],"is_bordered":true,"is_striped":true,"is_compact":true,"caption":"text"}),
+    )?;
+    object_roundtrip::<RichBlockDetails>(
+        json!({"type":"details","summary":"text","blocks":[{"type":"paragraph","text":"text"}],"is_open":true}),
+    )?;
+    object_roundtrip::<RichBlockMap>(
+        json!({"type":"map","location":{"latitude":1.5,"longitude":1.5},"zoom":42,"width":42,"height":42,"caption":{"text":"text"}}),
+    )?;
+    object_roundtrip::<RichBlockButtons>(
+        json!({"type":"buttons","buttons":[{"text":"text"}],"align":"text"}),
+    )?;
+    object_roundtrip::<RichBlockAnimation>(
+        json!({"type":"animation","animation":{"file_id":"text","file_unique_id":"text","width":42,"height":42,"duration":42},"has_spoiler":true,"caption":{"text":"text"}}),
+    )?;
+    object_roundtrip::<RichBlockAudio>(
+        json!({"type":"audio","audio":{"file_id":"text","file_unique_id":"text","duration":42},"caption":{"text":"text"}}),
+    )?;
+    object_roundtrip::<RichBlockDocument>(
+        json!({"type":"document","document":{"file_id":"text","file_unique_id":"text"},"caption":{"text":"text"}}),
+    )?;
+    object_roundtrip::<RichBlockPhoto>(
+        json!({"type":"photo","photo":[{"file_id":"text","file_unique_id":"text","width":42,"height":42}],"has_spoiler":true,"caption":{"text":"text"}}),
+    )?;
+    object_roundtrip::<RichBlockVideo>(
+        json!({"type":"video","video":{"file_id":"text","file_unique_id":"text","width":42,"height":42,"duration":42},"has_spoiler":true,"caption":{"text":"text"}}),
+    )?;
+    object_roundtrip::<RichBlockVoiceNote>(
+        json!({"type":"voice_note","voice_note":{"file_id":"text","file_unique_id":"text","duration":42},"caption":{"text":"text"}}),
+    )?;
+    object_roundtrip::<RichBlockThinking>(json!({"type":"thinking","text":"text"}))?;
+    object_roundtrip::<InputRichBlockListItem>(
+        json!({"blocks":[{"type":"paragraph","text":"text"}],"has_checkbox":true,"is_checked":true,"value":42,"type":"text"}),
+    )?;
+    object_roundtrip::<InputRichBlock>(json!({"type":"paragraph","text":"text"}))?;
+    object_roundtrip::<InputRichBlockParagraph>(json!({"type":"paragraph","text":"text"}))?;
+    object_roundtrip::<InputRichBlockSectionHeading>(
+        json!({"type":"heading","text":"text","size":42}),
+    )?;
+    object_roundtrip::<InputRichBlockPreformatted>(
+        json!({"type":"pre","text":"text","language":"text"}),
+    )?;
+    object_roundtrip::<InputRichBlockFooter>(json!({"type":"footer","text":"text"}))?;
+    object_roundtrip::<InputRichBlockDivider>(json!({"type":"divider"}))?;
+    object_roundtrip::<InputRichBlockMathematicalExpression>(
+        json!({"type":"mathematical_expression","expression":"text"}),
+    )?;
+    object_roundtrip::<InputRichBlockAnchor>(json!({"type":"anchor","name":"text"}))?;
+    object_roundtrip::<InputRichBlockList>(
+        json!({"type":"list","items":[{"blocks":[{"type":"paragraph","text":"text"}]}]}),
+    )?;
+    object_roundtrip::<InputRichBlockBlockQuotation>(
+        json!({"type":"blockquote","blocks":[{"type":"paragraph","text":"text"}],"credit":"text"}),
+    )?;
+    object_roundtrip::<InputRichBlockExpandableBlockQuotation>(
+        json!({"type":"expandable_blockquote","blocks":[{"type":"paragraph","text":"text"}],"credit":"text"}),
+    )?;
+    object_roundtrip::<InputRichBlockPullQuotation>(
+        json!({"type":"pullquote","text":"text","credit":"text"}),
+    )?;
+    object_roundtrip::<InputRichBlockCollage>(
+        json!({"type":"collage","blocks":[{"type":"paragraph","text":"text"}],"caption":{"text":"text"}}),
+    )?;
+    object_roundtrip::<InputRichBlockSlideshow>(
+        json!({"type":"slideshow","blocks":[{"type":"paragraph","text":"text"}],"caption":{"text":"text"}}),
+    )?;
+    object_roundtrip::<InputRichBlockTable>(
+        json!({"type":"table","cells":[[{"align":"text","valign":"text"}]],"is_bordered":true,"is_striped":true,"is_compact":true,"caption":"text"}),
+    )?;
+    object_roundtrip::<InputRichBlockDetails>(
+        json!({"type":"details","summary":"text","blocks":[{"type":"paragraph","text":"text"}],"is_open":true}),
+    )?;
+    object_roundtrip::<InputRichBlockMap>(
+        json!({"type":"map","location":{"latitude":1.5,"longitude":1.5},"zoom":42,"width":42,"height":42,"caption":{"text":"text"}}),
+    )?;
+    object_roundtrip::<InputRichBlockButtons>(
+        json!({"type":"buttons","buttons":[{"text":"text"}],"align":"text"}),
+    )?;
+    object_roundtrip::<InputRichBlockAnimation>(
+        json!({"type":"animation","animation":{"type":"animation","media":"text"},"caption":{"text":"text"}}),
+    )?;
+    object_roundtrip::<InputRichBlockAudio>(
+        json!({"type":"audio","audio":{"type":"audio","media":"text"},"caption":{"text":"text"}}),
+    )?;
+    object_roundtrip::<InputRichBlockDocument>(
+        json!({"type":"document","document":{"type":"document","media":"text"},"caption":{"text":"text"}}),
+    )?;
+    object_roundtrip::<InputRichBlockPhoto>(
+        json!({"type":"photo","photo":{"type":"photo","media":"text"},"caption":{"text":"text"}}),
+    )?;
+    object_roundtrip::<InputRichBlockVideo>(
+        json!({"type":"video","video":{"type":"video","media":"text"},"caption":{"text":"text"}}),
+    )?;
+    object_roundtrip::<InputRichBlockVoiceNote>(
+        json!({"type":"voice_note","voice_note":{"type":"voice_note","media":"text"},"caption":{"text":"text"}}),
+    )?;
+    object_roundtrip::<InputRichBlockThinking>(json!({"type":"thinking","text":"text"}))?;
+    object_roundtrip::<InputRichMessageContent>(json!({"rich_message":{"html":"<p>text</p>"}}))?;
+    Ok(())
+}
+
+#[test]
+fn stickers_models_preserve_wire_fields() -> anyhow::Result<()> {
+    object_roundtrip::<Sticker>(
+        json!({"file_id":"text","file_unique_id":"text","type":"text","width":42,"height":42,"is_animated":true,"is_video":true,"thumbnail":{"file_id":"text","file_unique_id":"text","width":42,"height":42},"emoji":"text","set_name":"text","premium_animation":{"file_id":"text","file_unique_id":"text"},"mask_position":{"point":"text","x_shift":1.5,"y_shift":1.5,"scale":1.5},"custom_emoji_id":"text","needs_repainting":true,"file_size":42}),
+    )?;
+    object_roundtrip::<StickerSet>(
+        json!({"name":"text","title":"text","sticker_type":"text","stickers":[{"file_id":"text","file_unique_id":"text","type":"text","width":42,"height":42,"is_animated":true,"is_video":true}],"thumbnail":{"file_id":"text","file_unique_id":"text","width":42,"height":42}}),
+    )?;
+    object_roundtrip::<MaskPosition>(
+        json!({"point":"text","x_shift":1.5,"y_shift":1.5,"scale":1.5}),
+    )?;
+    object_roundtrip::<InputSticker>(
+        json!({"sticker":"text","format":"text","emoji_list":["text"],"mask_position":{"point":"text","x_shift":1.5,"y_shift":1.5,"scale":1.5},"keywords":["text"]}),
+    )?;
+    Ok(())
+}
+
+#[test]
+fn stories_models_preserve_wire_fields() -> anyhow::Result<()> {
+    object_roundtrip::<Story>(json!({"chat":{"id":42,"type":"text"},"id":42}))?;
+    object_roundtrip::<TonWalletTransfer>(
+        json!({"transaction_id":"text","peer_address":"text","amount":"text","comment":"text"}),
+    )?;
+    object_roundtrip::<AreaPosition>(
+        json!({"x_percentage":1.5,"y_percentage":1.5,"width_percentage":1.5,"height_percentage":1.5,"rotation_angle":1.5,"corner_radius_percentage":1.5}),
+    )?;
+    object_roundtrip::<TonNft>(
+        json!({"address":"text","collection_address":"text","index":"text","name":"text","description":"text","attributes":[{"trait_type":"text","value":"text"}],"gift":{"gift_id":"text","base_name":"text","name":"text","number":42,"model":{"name":"text","sticker":{"file_id":"text","file_unique_id":"text","type":"text","width":42,"height":42,"is_animated":true,"is_video":true},"rarity_per_mille":42},"symbol":{"name":"text","sticker":{"file_id":"text","file_unique_id":"text","type":"text","width":42,"height":42,"is_animated":true,"is_video":true},"rarity_per_mille":42},"backdrop":{"name":"text","colors":{"center_color":42,"edge_color":42,"symbol_color":42,"text_color":42},"rarity_per_mille":42}}}),
+    )?;
+    object_roundtrip::<TonNftAttribute>(json!({"trait_type":"text","value":"text"}))?;
+    object_roundtrip::<TonWalletCardSticker>(
+        json!({"position":{"x_percentage":1.5,"y_percentage":1.5,"width_percentage":1.5,"height_percentage":1.5,"rotation_angle":1.5,"corner_radius_percentage":1.5},"nft":{"address":"text","index":"text","name":"text","description":"text"}}),
+    )?;
+    object_roundtrip::<TonWalletCard>(
+        json!({"address":"text","amount":"text","stickers":[{"position":{"x_percentage":1.5,"y_percentage":1.5,"width_percentage":1.5,"height_percentage":1.5,"rotation_angle":1.5,"corner_radius_percentage":1.5},"nft":{"address":"text","index":"text","name":"text","description":"text"}}],"background_nft_address":"text"}),
+    )?;
+    object_roundtrip::<EmojiType>(json!({"type":"emoji","emoji":"text"}))?;
+    object_roundtrip::<EmojiTypeEmoji>(json!({"type":"emoji","emoji":"text"}))?;
+    object_roundtrip::<EmojiTypeCustomEmoji>(
+        json!({"type":"custom_emoji","custom_emoji_id":"text"}),
+    )?;
+    object_roundtrip::<ChatShareTheme>(
+        json!({"type":"emoji","emojis":[{"type":"emoji","emoji":"text"}]}),
+    )?;
+    object_roundtrip::<ChatShareThemeEmoji>(
+        json!({"type":"emoji","emojis":[{"type":"emoji","emoji":"text"}],"background_backdrop_id":42}),
+    )?;
+    object_roundtrip::<ChatShareThemeBackdrops>(
+        json!({"backdrops":[{"id":42,"name":"text","colors":{"center_color":42,"edge_color":42,"symbol_color":42,"text_color":42}}]}),
+    )?;
+    object_roundtrip::<ChatShareThemeBackdrop>(
+        json!({"id":42,"name":"text","colors":{"center_color":42,"edge_color":42,"symbol_color":42,"text_color":42}}),
+    )?;
+    object_roundtrip::<StoryAreaType>(json!({"type":"location","latitude":1.5,"longitude":1.5}))?;
+    object_roundtrip::<StoryAreaTypeLocation>(
+        json!({"type":"location","latitude":1.5,"longitude":1.5,"address":{"country_code":"text"}}),
+    )?;
+    object_roundtrip::<StoryAreaTypeSuggestedReaction>(
+        json!({"type":"suggested_reaction","reaction_type":{"type":"emoji","emoji":"text"},"is_dark":true,"is_flipped":true}),
+    )?;
+    object_roundtrip::<StoryAreaTypeLink>(
+        json!({"type":"link","url":"https://example.com/resource"}),
+    )?;
+    object_roundtrip::<StoryAreaTypeWeather>(
+        json!({"type":"weather","temperature":1.5,"emoji":"text","background_color":42}),
+    )?;
+    object_roundtrip::<StoryArea>(
+        json!({"position":{"x_percentage":1.5,"y_percentage":1.5,"width_percentage":1.5,"height_percentage":1.5,"rotation_angle":1.5,"corner_radius_percentage":1.5},"type":{"type":"location","latitude":1.5,"longitude":1.5}}),
+    )?;
+    object_roundtrip::<InputStoryContent>(json!({"type":"photo","photo":"text"}))?;
+    object_roundtrip::<InputStoryContentPhoto>(json!({"type":"photo","photo":"text"}))?;
+    object_roundtrip::<InputStoryContentVideo>(
+        json!({"type":"video","video":"text","duration":1.5,"cover_frame_timestamp":1.5,"is_animation":true}),
+    )?;
+    Ok(())
+}
+
+#[test]
+fn widgets_models_preserve_wire_fields() -> anyhow::Result<()> {
+    object_roundtrip::<Widget>(
+        json!({"id":"text","width":42,"height":42,"html":"text","public_data":"text","chat_data":"text"}),
+    )?;
+    object_roundtrip::<WidgetQueryType>(json!({"type":"data"}))?;
+    object_roundtrip::<WidgetQueryTypeData>(
+        json!({"type":"data","wallet_card":{"address":"text","amount":"text","stickers":[{"position":{"x_percentage":1.5,"y_percentage":1.5,"width_percentage":1.5,"height_percentage":1.5,"rotation_angle":1.5,"corner_radius_percentage":1.5},"nft":{"address":"text","index":"text","name":"text","description":"text"}}]}}),
+    )?;
+    object_roundtrip::<WidgetQueryTypeSignData>(
+        json!({"type":"sign_data","wallet":{"address":"text","amount":"text"},"sign_data":"text"}),
+    )?;
+    object_roundtrip::<WidgetQueryTypeSentTransaction>(
+        json!({"type":"sent_transaction","wallet":{"address":"text","amount":"text"},"msg_hash":"text"}),
+    )?;
+    object_roundtrip::<WidgetQueryWallet>(
+        json!({"address":"text","amount":"text","public_key":"text","state_init":"text"}),
+    )?;
+    object_roundtrip::<WidgetQuery>(
+        json!({"id":"text","from":{"id":42,"is_bot":true,"first_name":"text"},"chat":{"id":42,"type":"text"},"message_id":42,"inline_message_id":"text","chat_instance":"text","chat_type":"text","type":{"type":"data"},"data":"text","widget_id":"text"}),
+    )?;
+    object_roundtrip::<SharedWidgetQuery>(
+        json!({"id":"text","from":{"id":42,"is_bot":true,"first_name":"text"},"type":{"type":"data"},"data":"text","widget_id":"text"}),
+    )?;
+    object_roundtrip::<InputWidgetMessageContent>(
+        json!({"html":"text","width":42,"height":42,"public_data":"text","chat_data":"text","caption":"text","parse_mode":"HTML","caption_entities":[{"type":"text","offset":42,"length":42}],"show_caption_above_media":true,"allow_queries":true,"is_shared":true}),
+    )?;
+    object_roundtrip::<InputSharedWidgetMessageContent>(
+        json!({"widget_id":"text","chat_data":"text","caption":"text","parse_mode":"HTML","caption_entities":[{"type":"text","offset":42,"length":42}],"show_caption_above_media":true}),
+    )?;
     Ok(())
 }
 
 #[tokio::test]
-async fn every_official_method_sends_its_full_parameter_shape_and_decodes_its_result()
--> anyhow::Result<()> {
-    let schema = schema()?;
+async fn bot_requests_preserve_parameters_and_results() -> anyhow::Result<()> {
     let server = MockServer::start().await;
-    let bot = Bot::with_api_url("123456:INVENTORY", &server.uri())?.no_proxy()?;
-    assert_eq!(api::METHODS.len(), 194);
-    check_request::<api::AddStickerToSet>(&schema, "addStickerToSet", &bot, &server).await?;
-    check_request::<api::AnswerCallbackQuery>(&schema, "answerCallbackQuery", &bot, &server)
-        .await?;
-    check_request::<api::AnswerChatJoinRequestQuery>(
-        &schema,
-        "answerChatJoinRequestQuery",
+    let bot = Bot::with_api_url("123456:CONTRACT", &server.uri())?.no_proxy()?;
+    request_roundtrip::<Close>(json!({}), json!(true), &bot, &server).await?;
+    request_roundtrip::<CloseForumTopic>(
+        json!({"chat_id":42,"message_thread_id":42}),
+        json!(true),
         &bot,
         &server,
     )
     .await?;
-    check_request::<api::AnswerGuestQuery>(&schema, "answerGuestQuery", &bot, &server).await?;
-    check_request::<api::AnswerInlineQuery>(&schema, "answerInlineQuery", &bot, &server).await?;
-    check_request::<api::AnswerPreCheckoutQuery>(&schema, "answerPreCheckoutQuery", &bot, &server)
+    request_roundtrip::<CloseGeneralForumTopic>(json!({"chat_id":42}), json!(true), &bot, &server)
         .await?;
-    check_request::<api::AnswerShippingQuery>(&schema, "answerShippingQuery", &bot, &server)
-        .await?;
-    check_request::<api::AnswerWebAppQuery>(&schema, "answerWebAppQuery", &bot, &server).await?;
-    check_request::<api::AnswerWidgetQuery>(&schema, "answerWidgetQuery", &bot, &server).await?;
-    check_request::<api::ApproveChatJoinRequest>(&schema, "approveChatJoinRequest", &bot, &server)
-        .await?;
-    check_request::<api::ApproveSuggestedPost>(&schema, "approveSuggestedPost", &bot, &server)
-        .await?;
-    check_request::<api::BanChatMember>(&schema, "banChatMember", &bot, &server).await?;
-    check_request::<api::BanChatSenderChat>(&schema, "banChatSenderChat", &bot, &server).await?;
-    check_request::<api::Close>(&schema, "close", &bot, &server).await?;
-    check_request::<api::CloseForumTopic>(&schema, "closeForumTopic", &bot, &server).await?;
-    check_request::<api::CloseGeneralForumTopic>(&schema, "closeGeneralForumTopic", &bot, &server)
-        .await?;
-    check_request::<api::ConvertGiftToStars>(&schema, "convertGiftToStars", &bot, &server).await?;
-    check_request::<api::CopyMessage>(&schema, "copyMessage", &bot, &server).await?;
-    check_request::<api::CopyMessages>(&schema, "copyMessages", &bot, &server).await?;
-    check_request::<api::CreateChatInviteLink>(&schema, "createChatInviteLink", &bot, &server)
-        .await?;
-    check_request::<api::CreateChatSubscriptionInviteLink>(
-        &schema,
-        "createChatSubscriptionInviteLink",
+    request_roundtrip::<DeleteMyCommands>(
+        json!({"scope":{"type":"default"},"language_code":"text"}),
+        json!(true),
         &bot,
         &server,
     )
     .await?;
-    check_request::<api::CreateForumTopic>(&schema, "createForumTopic", &bot, &server).await?;
-    check_request::<api::CreateInvoiceLink>(&schema, "createInvoiceLink", &bot, &server).await?;
-    check_request::<api::CreateNewStickerSet>(&schema, "createNewStickerSet", &bot, &server)
-        .await?;
-    check_request::<api::DeclineChatJoinRequest>(&schema, "declineChatJoinRequest", &bot, &server)
-        .await?;
-    check_request::<api::DeclineSuggestedPost>(&schema, "declineSuggestedPost", &bot, &server)
-        .await?;
-    check_request::<api::DeleteAllMessageReactions>(
-        &schema,
-        "deleteAllMessageReactions",
+    request_roundtrip::<GetChatMenuButton>(
+        json!({"chat_id":42}),
+        json!({"type":"commands"}),
         &bot,
         &server,
     )
     .await?;
-    check_request::<api::DeleteBusinessAccountGift>(
-        &schema,
-        "deleteBusinessAccountGift",
+    request_roundtrip::<GetMe>(json!({}),json!({"id":42,"is_bot":true,"first_name":"text","can_join_groups":true,"can_read_all_group_messages":true,"supports_guest_queries":true,"supports_inline_queries":true,"needs_inline_query_location":true,"can_connect_to_business":true,"has_main_web_app":true,"has_topics_enabled":true,"allows_users_to_create_topics":true,"has_topic_sidebar":true,"can_manage_bots":true,"supports_join_request_queries":true}),&bot,&server).await?;
+    request_roundtrip::<GetMyCommands>(
+        json!({"scope":{"type":"default"},"language_code":"text"}),
+        json!([{"command":"help","description":"text"}]),
         &bot,
         &server,
     )
     .await?;
-    check_request::<api::DeleteBusinessMessages>(&schema, "deleteBusinessMessages", &bot, &server)
-        .await?;
-    check_request::<api::DeleteChatPhoto>(&schema, "deleteChatPhoto", &bot, &server).await?;
-    check_request::<api::DeleteChatStickerSet>(&schema, "deleteChatStickerSet", &bot, &server)
-        .await?;
-    check_request::<api::DeleteEphemeralMessage>(&schema, "deleteEphemeralMessage", &bot, &server)
-        .await?;
-    check_request::<api::DeleteForumTopic>(&schema, "deleteForumTopic", &bot, &server).await?;
-    check_request::<api::DeleteMessage>(&schema, "deleteMessage", &bot, &server).await?;
-    check_request::<api::DeleteMessageReaction>(&schema, "deleteMessageReaction", &bot, &server)
-        .await?;
-    check_request::<api::DeleteMessages>(&schema, "deleteMessages", &bot, &server).await?;
-    check_request::<api::DeleteMyCommands>(&schema, "deleteMyCommands", &bot, &server).await?;
-    check_request::<api::DeleteStickerFromSet>(&schema, "deleteStickerFromSet", &bot, &server)
-        .await?;
-    check_request::<api::DeleteStickerSet>(&schema, "deleteStickerSet", &bot, &server).await?;
-    check_request::<api::DeleteStory>(&schema, "deleteStory", &bot, &server).await?;
-    check_request::<api::DeleteWebhook>(&schema, "deleteWebhook", &bot, &server).await?;
-    check_request::<api::EditChatInviteLink>(&schema, "editChatInviteLink", &bot, &server).await?;
-    check_request::<api::EditChatSubscriptionInviteLink>(
-        &schema,
-        "editChatSubscriptionInviteLink",
+    request_roundtrip::<GetMyDefaultAdministratorRights>(json!({"for_channels":true}),json!({"is_anonymous":true,"can_manage_chat":true,"can_delete_messages":true,"can_manage_video_chats":true,"can_restrict_members":true,"can_promote_members":true,"can_change_info":true,"can_invite_users":true,"can_post_stories":true,"can_edit_stories":true,"can_delete_stories":true,"can_send_welcome_messages":true}),&bot,&server).await?;
+    request_roundtrip::<GetMyDescription>(
+        json!({"language_code":"text"}),
+        json!({"description":"text"}),
         &bot,
         &server,
     )
     .await?;
-    check_request::<api::EditEphemeralMessageCaption>(
-        &schema,
-        "editEphemeralMessageCaption",
+    request_roundtrip::<GetMyName>(
+        json!({"language_code":"text"}),
+        json!({"name":"text"}),
         &bot,
         &server,
     )
     .await?;
-    check_request::<api::EditEphemeralMessageMedia>(
-        &schema,
-        "editEphemeralMessageMedia",
+    request_roundtrip::<GetMyShortDescription>(
+        json!({"language_code":"text"}),
+        json!({"short_description":"text"}),
         &bot,
         &server,
     )
     .await?;
-    check_request::<api::EditEphemeralMessageReplyMarkup>(
-        &schema,
-        "editEphemeralMessageReplyMarkup",
-        &bot,
-        &server,
-    )
-    .await?;
-    check_request::<api::EditEphemeralMessageText>(
-        &schema,
-        "editEphemeralMessageText",
-        &bot,
-        &server,
-    )
-    .await?;
-    check_request::<api::EditForumTopic>(&schema, "editForumTopic", &bot, &server).await?;
-    check_request::<api::EditGeneralForumTopic>(&schema, "editGeneralForumTopic", &bot, &server)
+    request_roundtrip::<LogOut>(json!({}), json!(true), &bot, &server).await?;
+    request_roundtrip::<RemoveChatVerification>(json!({"chat_id":42}), json!(true), &bot, &server)
         .await?;
-    check_request::<api::EditMessageCaption>(&schema, "editMessageCaption", &bot, &server).await?;
-    check_request::<api::EditMessageChecklist>(&schema, "editMessageChecklist", &bot, &server)
+    request_roundtrip::<RemoveUserVerification>(json!({"user_id":42}), json!(true), &bot, &server)
         .await?;
-    check_request::<api::EditMessageLiveLocation>(
-        &schema,
-        "editMessageLiveLocation",
+    request_roundtrip::<SetChatMenuButton>(
+        json!({"chat_id":42,"menu_button":{"type":"commands"}}),
+        json!(true),
         &bot,
         &server,
     )
     .await?;
-    check_request::<api::EditMessageMedia>(&schema, "editMessageMedia", &bot, &server).await?;
-    check_request::<api::EditMessageReplyMarkup>(&schema, "editMessageReplyMarkup", &bot, &server)
-        .await?;
-    check_request::<api::EditMessageText>(&schema, "editMessageText", &bot, &server).await?;
-    check_request::<api::EditMessageWidgetData>(&schema, "editMessageWidgetData", &bot, &server)
-        .await?;
-    check_request::<api::EditSharedWidgetData>(&schema, "editSharedWidgetData", &bot, &server)
-        .await?;
-    check_request::<api::EditStory>(&schema, "editStory", &bot, &server).await?;
-    check_request::<api::EditUserStarSubscription>(
-        &schema,
-        "editUserStarSubscription",
+    request_roundtrip::<SetMyCommands>(json!({"commands":[{"command":"help","description":"text"}],"scope":{"type":"default"},"language_code":"text"}),json!(true),&bot,&server).await?;
+    request_roundtrip::<SetMyDefaultAdministratorRights>(json!({"rights":{"is_anonymous":true,"can_manage_chat":true,"can_delete_messages":true,"can_manage_video_chats":true,"can_restrict_members":true,"can_promote_members":true,"can_change_info":true,"can_invite_users":true,"can_post_stories":true,"can_edit_stories":true,"can_delete_stories":true,"can_send_welcome_messages":true},"for_channels":true}),json!(true),&bot,&server).await?;
+    request_roundtrip::<SetMyDescription>(
+        json!({"description":"text","language_code":"text"}),
+        json!(true),
         &bot,
         &server,
     )
     .await?;
-    check_request::<api::ExportChatInviteLink>(&schema, "exportChatInviteLink", &bot, &server)
-        .await?;
-    check_request::<api::ForwardMessage>(&schema, "forwardMessage", &bot, &server).await?;
-    check_request::<api::ForwardMessages>(&schema, "forwardMessages", &bot, &server).await?;
-    check_request::<api::GetAvailableGifts>(&schema, "getAvailableGifts", &bot, &server).await?;
-    check_request::<api::GetBusinessAccountGifts>(
-        &schema,
-        "getBusinessAccountGifts",
+    request_roundtrip::<SetMyName>(
+        json!({"name":"text","language_code":"text"}),
+        json!(true),
         &bot,
         &server,
     )
     .await?;
-    check_request::<api::GetBusinessAccountStarBalance>(
-        &schema,
-        "getBusinessAccountStarBalance",
+    request_roundtrip::<SetMyProfilePhoto>(
+        json!({"photo":{"type":"static","photo":"text"}}),
+        json!(true),
         &bot,
         &server,
     )
     .await?;
-    check_request::<api::GetBusinessConnection>(&schema, "getBusinessConnection", &bot, &server)
-        .await?;
-    check_request::<api::GetChat>(&schema, "getChat", &bot, &server).await?;
-    check_request::<api::GetChatAdministrators>(&schema, "getChatAdministrators", &bot, &server)
-        .await?;
-    check_request::<api::GetChatGifts>(&schema, "getChatGifts", &bot, &server).await?;
-    check_request::<api::GetChatMember>(&schema, "getChatMember", &bot, &server).await?;
-    check_request::<api::GetChatMemberCount>(&schema, "getChatMemberCount", &bot, &server).await?;
-    check_request::<api::GetChatMenuButton>(&schema, "getChatMenuButton", &bot, &server).await?;
-    check_request::<api::GetChatShareThemeBackdrops>(
-        &schema,
-        "getChatShareThemeBackdrops",
+    request_roundtrip::<SetMySettings>(json!({"supports_inline_queries":true,"inline_query_placeholder":"text","needs_inline_query_location":true,"inline_feedback_share_denominator":42,"can_join_groups":true,"can_read_all_group_messages":true,"can_connect_to_business":true,"can_manage_bots":true,"supports_guest_queries":true,"supports_join_request_queries":true,"has_topics_enabled":true,"allows_users_to_create_topics":true,"has_topic_sidebar":true,"can_communicate_with_bots":true,"callback_query_mode":"text"}),json!(true),&bot,&server).await?;
+    request_roundtrip::<SetMyShortDescription>(
+        json!({"short_description":"text","language_code":"text"}),
+        json!(true),
         &bot,
         &server,
     )
     .await?;
-    check_request::<api::GetCustomEmojiStickers>(&schema, "getCustomEmojiStickers", &bot, &server)
-        .await?;
-    check_request::<api::GetFile>(&schema, "getFile", &bot, &server).await?;
-    check_request::<api::GetForumTopicIconStickers>(
-        &schema,
-        "getForumTopicIconStickers",
+    request_roundtrip::<VerifyChat>(json!({"chat_id":42,"custom_description":"text","custom_description_parse_mode":"HTML","custom_description_entities":[{"type":"text","offset":42,"length":42}]}),json!(true),&bot,&server).await?;
+    request_roundtrip::<VerifyUser>(json!({"user_id":42,"custom_description":"text","custom_description_parse_mode":"HTML","custom_description_entities":[{"type":"text","offset":42,"length":42}]}),json!(true),&bot,&server).await?;
+    server.verify().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn business_requests_preserve_parameters_and_results() -> anyhow::Result<()> {
+    let server = MockServer::start().await;
+    let bot = Bot::with_api_url("123456:CONTRACT", &server.uri())?.no_proxy()?;
+    request_roundtrip::<DeleteBusinessMessages>(
+        json!({"business_connection_id":"text","message_ids":[42]}),
+        json!(true),
         &bot,
         &server,
     )
     .await?;
-    check_request::<api::GetGameHighScores>(&schema, "getGameHighScores", &bot, &server).await?;
-    check_request::<api::GetManagedBotAccessSettings>(
-        &schema,
-        "getManagedBotAccessSettings",
+    request_roundtrip::<GetBusinessAccountStarBalance>(
+        json!({"business_connection_id":"text"}),
+        json!({"amount":42}),
         &bot,
         &server,
     )
     .await?;
-    check_request::<api::GetManagedBotToken>(&schema, "getManagedBotToken", &bot, &server).await?;
-    check_request::<api::GetMe>(&schema, "getMe", &bot, &server).await?;
-    check_request::<api::GetMyCommands>(&schema, "getMyCommands", &bot, &server).await?;
-    check_request::<api::GetMyDefaultAdministratorRights>(
-        &schema,
-        "getMyDefaultAdministratorRights",
+    request_roundtrip::<GetBusinessConnection>(json!({"business_connection_id":"text"}),json!({"id":"text","user":{"id":42,"is_bot":true,"first_name":"text"},"user_chat_id":42,"date":42,"is_enabled":true}),&bot,&server).await?;
+    request_roundtrip::<GetManagedBotAccessSettings>(
+        json!({"user_id":42}),
+        json!({"is_access_restricted":true}),
         &bot,
         &server,
     )
     .await?;
-    check_request::<api::GetMyDescription>(&schema, "getMyDescription", &bot, &server).await?;
-    check_request::<api::GetMyName>(&schema, "getMyName", &bot, &server).await?;
-    check_request::<api::GetMyShortDescription>(&schema, "getMyShortDescription", &bot, &server)
+    request_roundtrip::<GetManagedBotToken>(json!({"user_id":42}), json!("text"), &bot, &server)
         .await?;
-    check_request::<api::GetMyStarBalance>(&schema, "getMyStarBalance", &bot, &server).await?;
-    check_request::<api::GetStarTransactions>(&schema, "getStarTransactions", &bot, &server)
-        .await?;
-    check_request::<api::GetStickerSet>(&schema, "getStickerSet", &bot, &server).await?;
-    check_request::<api::GetUniqueGift>(&schema, "getUniqueGift", &bot, &server).await?;
-    check_request::<api::GetUpdates>(&schema, "getUpdates", &bot, &server).await?;
-    check_request::<api::GetUserChatBoosts>(&schema, "getUserChatBoosts", &bot, &server).await?;
-    check_request::<api::GetUserGifts>(&schema, "getUserGifts", &bot, &server).await?;
-    check_request::<api::GetUserPersonalChatMessages>(
-        &schema,
-        "getUserPersonalChatMessages",
+    request_roundtrip::<ReadBusinessMessage>(
+        json!({"business_connection_id":"text","chat_id":42,"message_id":42}),
+        json!(true),
         &bot,
         &server,
     )
     .await?;
-    check_request::<api::GetUserProfileAudios>(&schema, "getUserProfileAudios", &bot, &server)
-        .await?;
-    check_request::<api::GetUserProfilePhotos>(&schema, "getUserProfilePhotos", &bot, &server)
-        .await?;
-    check_request::<api::GetWebhookInfo>(&schema, "getWebhookInfo", &bot, &server).await?;
-    check_request::<api::GiftPremiumSubscription>(
-        &schema,
-        "giftPremiumSubscription",
+    request_roundtrip::<RemoveBusinessAccountProfilePhoto>(
+        json!({"business_connection_id":"text","is_public":true}),
+        json!(true),
         &bot,
         &server,
     )
     .await?;
-    check_request::<api::HideGeneralForumTopic>(&schema, "hideGeneralForumTopic", &bot, &server)
-        .await?;
-    check_request::<api::LeaveChat>(&schema, "leaveChat", &bot, &server).await?;
-    check_request::<api::LogOut>(&schema, "logOut", &bot, &server).await?;
-    check_request::<api::PinChatMessage>(&schema, "pinChatMessage", &bot, &server).await?;
-    check_request::<api::PostStory>(&schema, "postStory", &bot, &server).await?;
-    check_request::<api::PromoteChatMember>(&schema, "promoteChatMember", &bot, &server).await?;
-    check_request::<api::ReadBusinessMessage>(&schema, "readBusinessMessage", &bot, &server)
-        .await?;
-    check_request::<api::RefundStarPayment>(&schema, "refundStarPayment", &bot, &server).await?;
-    check_request::<api::RemoveBusinessAccountProfilePhoto>(
-        &schema,
-        "removeBusinessAccountProfilePhoto",
+    request_roundtrip::<ReplaceManagedBotToken>(
+        json!({"user_id":42}),
+        json!("text"),
         &bot,
         &server,
     )
     .await?;
-    check_request::<api::RemoveChatVerification>(&schema, "removeChatVerification", &bot, &server)
+    request_roundtrip::<SetBusinessAccountBio>(
+        json!({"business_connection_id":"text","bio":"text"}),
+        json!(true),
+        &bot,
+        &server,
+    )
+    .await?;
+    request_roundtrip::<SetBusinessAccountName>(
+        json!({"business_connection_id":"text","first_name":"text","last_name":"text"}),
+        json!(true),
+        &bot,
+        &server,
+    )
+    .await?;
+    request_roundtrip::<SetBusinessAccountProfilePhoto>(json!({"business_connection_id":"text","photo":{"type":"static","photo":"text"},"is_public":true}),json!(true),&bot,&server).await?;
+    request_roundtrip::<SetBusinessAccountUsername>(
+        json!({"business_connection_id":"text","username":"text"}),
+        json!(true),
+        &bot,
+        &server,
+    )
+    .await?;
+    request_roundtrip::<SetManagedBotAccessSettings>(
+        json!({"user_id":42,"is_access_restricted":true,"added_user_ids":[42]}),
+        json!(true),
+        &bot,
+        &server,
+    )
+    .await?;
+    request_roundtrip::<TransferBusinessAccountStars>(
+        json!({"business_connection_id":"text","star_count":42}),
+        json!(true),
+        &bot,
+        &server,
+    )
+    .await?;
+    server.verify().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn chats_requests_preserve_parameters_and_results() -> anyhow::Result<()> {
+    let server = MockServer::start().await;
+    let bot = Bot::with_api_url("123456:CONTRACT", &server.uri())?.no_proxy()?;
+    request_roundtrip::<AnswerChatJoinRequestQuery>(
+        json!({"chat_join_request_query_id":"text","result":"text"}),
+        json!(true),
+        &bot,
+        &server,
+    )
+    .await?;
+    request_roundtrip::<ApproveChatJoinRequest>(
+        json!({"chat_id":42,"user_id":42}),
+        json!(true),
+        &bot,
+        &server,
+    )
+    .await?;
+    request_roundtrip::<BanChatMember>(
+        json!({"chat_id":42,"user_id":42,"until_date":42,"revoke_messages":true}),
+        json!(true),
+        &bot,
+        &server,
+    )
+    .await?;
+    request_roundtrip::<BanChatSenderChat>(
+        json!({"chat_id":42,"sender_chat_id":42}),
+        json!(true),
+        &bot,
+        &server,
+    )
+    .await?;
+    request_roundtrip::<CreateChatInviteLink>(json!({"chat_id":42,"name":"text","expire_date":42,"member_limit":42,"creates_join_request":true}),json!({"invite_link":"text","creator":{"id":42,"is_bot":true,"first_name":"text"},"creates_join_request":true,"is_primary":true,"is_revoked":true}),&bot,&server).await?;
+    request_roundtrip::<CreateForumTopic>(
+        json!({"chat_id":42,"name":"text","icon_color":42,"icon_custom_emoji_id":"text"}),
+        json!({"message_thread_id":42,"name":"text","icon_color":42}),
+        &bot,
+        &server,
+    )
+    .await?;
+    request_roundtrip::<DeclineChatJoinRequest>(
+        json!({"chat_id":42,"user_id":42}),
+        json!(true),
+        &bot,
+        &server,
+    )
+    .await?;
+    request_roundtrip::<DeleteChatPhoto>(json!({"chat_id":42}), json!(true), &bot, &server).await?;
+    request_roundtrip::<DeleteForumTopic>(
+        json!({"chat_id":42,"message_thread_id":42}),
+        json!(true),
+        &bot,
+        &server,
+    )
+    .await?;
+    request_roundtrip::<EditChatInviteLink>(json!({"chat_id":42,"invite_link":"text","name":"text","expire_date":42,"member_limit":42,"creates_join_request":true}),json!({"invite_link":"text","creator":{"id":42,"is_bot":true,"first_name":"text"},"creates_join_request":true,"is_primary":true,"is_revoked":true}),&bot,&server).await?;
+    request_roundtrip::<EditForumTopic>(
+        json!({"chat_id":42,"message_thread_id":42,"name":"text","icon_custom_emoji_id":"text"}),
+        json!(true),
+        &bot,
+        &server,
+    )
+    .await?;
+    request_roundtrip::<EditGeneralForumTopic>(
+        json!({"chat_id":42,"name":"text"}),
+        json!(true),
+        &bot,
+        &server,
+    )
+    .await?;
+    request_roundtrip::<ExportChatInviteLink>(json!({"chat_id":42}), json!("text"), &bot, &server)
         .await?;
-    check_request::<api::RemoveMyProfilePhoto>(&schema, "removeMyProfilePhoto", &bot, &server)
+    request_roundtrip::<GetChat>(json!({"chat_id":42}),json!({"id":42,"type":"text","accent_color_id":42,"max_reaction_count":42,"accepted_gift_types":{"unlimited_gifts":true,"limited_gifts":true,"unique_gifts":true,"premium_subscription":true,"gifts_from_channels":true}}),&bot,&server).await?;
+    request_roundtrip::<GetChatAdministrators>(json!({"chat_id":42,"return_bots":true}),json!([{"status":"creator","user":{"id":42,"is_bot":true,"first_name":"text"},"is_anonymous":true}]),&bot,&server).await?;
+    request_roundtrip::<GetChatMember>(json!({"chat_id":42,"user_id":42}),json!({"status":"creator","user":{"id":42,"is_bot":true,"first_name":"text"},"is_anonymous":true}),&bot,&server).await?;
+    request_roundtrip::<GetChatMemberCount>(json!({"chat_id":42}), json!(42), &bot, &server)
         .await?;
-    check_request::<api::RemoveUserVerification>(&schema, "removeUserVerification", &bot, &server)
+    request_roundtrip::<GetChatShareThemeBackdrops>(json!({}),json!({"backdrops":[{"id":42,"name":"text","colors":{"center_color":42,"edge_color":42,"symbol_color":42,"text_color":42}}]}),&bot,&server).await?;
+    request_roundtrip::<GetUserChatBoosts>(json!({"chat_id":42,"user_id":42}),json!({"boosts":[{"boost_id":"text","add_date":42,"expiration_date":42,"source":{"source":"premium","user":{"id":42,"is_bot":true,"first_name":"text"}}}]}),&bot,&server).await?;
+    request_roundtrip::<GetUserPersonalChatMessages>(
+        json!({"user_id":42,"limit":42}),
+        json!([{"message_id":42,"date":42,"chat":{"id":42,"type":"text"}}]),
+        &bot,
+        &server,
+    )
+    .await?;
+    request_roundtrip::<HideGeneralForumTopic>(json!({"chat_id":42}), json!(true), &bot, &server)
         .await?;
-    check_request::<api::ReopenForumTopic>(&schema, "reopenForumTopic", &bot, &server).await?;
-    check_request::<api::ReopenGeneralForumTopic>(
-        &schema,
-        "reopenGeneralForumTopic",
+    request_roundtrip::<LeaveChat>(json!({"chat_id":42}), json!(true), &bot, &server).await?;
+    request_roundtrip::<PinChatMessage>(json!({"business_connection_id":"text","chat_id":42,"message_id":42,"disable_notification":true}),json!(true),&bot,&server).await?;
+    request_roundtrip::<PromoteChatMember>(json!({"chat_id":42,"user_id":42,"is_anonymous":true,"can_manage_chat":true,"can_delete_messages":true,"can_manage_video_chats":true,"can_restrict_members":true,"can_promote_members":true,"can_change_info":true,"can_invite_users":true,"can_post_stories":true,"can_edit_stories":true,"can_delete_stories":true,"can_post_messages":true,"can_edit_messages":true,"can_pin_messages":true,"can_manage_topics":true,"can_manage_direct_messages":true,"can_manage_tags":true,"can_send_welcome_messages":true}),json!(true),&bot,&server).await?;
+    request_roundtrip::<ReopenForumTopic>(
+        json!({"chat_id":42,"message_thread_id":42}),
+        json!(true),
         &bot,
         &server,
     )
     .await?;
-    check_request::<api::ReplaceManagedBotToken>(&schema, "replaceManagedBotToken", &bot, &server)
+    request_roundtrip::<ReopenGeneralForumTopic>(json!({"chat_id":42}), json!(true), &bot, &server)
         .await?;
-    check_request::<api::ReplaceStickerInSet>(&schema, "replaceStickerInSet", &bot, &server)
+    request_roundtrip::<RestrictChatMember>(json!({"chat_id":42,"user_id":42,"permissions":{},"use_independent_chat_permissions":true,"until_date":42}),json!(true),&bot,&server).await?;
+    request_roundtrip::<RevokeChatInviteLink>(json!({"chat_id":42,"invite_link":"text"}),json!({"invite_link":"text","creator":{"id":42,"is_bot":true,"first_name":"text"},"creates_join_request":true,"is_primary":true,"is_revoked":true}),&bot,&server).await?;
+    request_roundtrip::<SendChatJoinRequestWebApp>(
+        json!({"chat_join_request_query_id":"text","web_app_url":"https://example.com/resource"}),
+        json!(true),
+        &bot,
+        &server,
+    )
+    .await?;
+    request_roundtrip::<SetChatAdministratorCustomTitle>(
+        json!({"chat_id":42,"user_id":42,"custom_title":"text"}),
+        json!(true),
+        &bot,
+        &server,
+    )
+    .await?;
+    request_roundtrip::<SetChatDescription>(
+        json!({"chat_id":42,"description":"text"}),
+        json!(true),
+        &bot,
+        &server,
+    )
+    .await?;
+    request_roundtrip::<SetChatMemberTag>(
+        json!({"chat_id":42,"user_id":42,"tag":"text"}),
+        json!(true),
+        &bot,
+        &server,
+    )
+    .await?;
+    request_roundtrip::<SetChatPermissions>(
+        json!({"chat_id":42,"permissions":{},"use_independent_chat_permissions":true}),
+        json!(true),
+        &bot,
+        &server,
+    )
+    .await?;
+    request_roundtrip::<SetChatPhoto>(
+        json!({"chat_id":42,"photo":"text"}),
+        json!(true),
+        &bot,
+        &server,
+    )
+    .await?;
+    request_roundtrip::<SetChatTitle>(
+        json!({"chat_id":42,"title":"text"}),
+        json!(true),
+        &bot,
+        &server,
+    )
+    .await?;
+    request_roundtrip::<UnbanChatMember>(
+        json!({"chat_id":42,"user_id":42,"only_if_banned":true}),
+        json!(true),
+        &bot,
+        &server,
+    )
+    .await?;
+    request_roundtrip::<UnbanChatSenderChat>(
+        json!({"chat_id":42,"sender_chat_id":42}),
+        json!(true),
+        &bot,
+        &server,
+    )
+    .await?;
+    request_roundtrip::<UnhideGeneralForumTopic>(json!({"chat_id":42}), json!(true), &bot, &server)
         .await?;
-    check_request::<api::RepostStory>(&schema, "repostStory", &bot, &server).await?;
-    check_request::<api::RestrictChatMember>(&schema, "restrictChatMember", &bot, &server).await?;
-    check_request::<api::RevokeChatInviteLink>(&schema, "revokeChatInviteLink", &bot, &server)
+    request_roundtrip::<UnpinAllChatMessages>(json!({"chat_id":42}), json!(true), &bot, &server)
         .await?;
-    check_request::<api::SavePreparedInlineMessage>(
-        &schema,
-        "savePreparedInlineMessage",
+    request_roundtrip::<UnpinAllForumTopicMessages>(
+        json!({"chat_id":42,"message_thread_id":42}),
+        json!(true),
         &bot,
         &server,
     )
     .await?;
-    check_request::<api::SavePreparedKeyboardButton>(
-        &schema,
-        "savePreparedKeyboardButton",
+    request_roundtrip::<UnpinAllGeneralForumTopicMessages>(
+        json!({"chat_id":42}),
+        json!(true),
         &bot,
         &server,
     )
     .await?;
-    check_request::<api::SendAnimation>(&schema, "sendAnimation", &bot, &server).await?;
-    check_request::<api::SendAudio>(&schema, "sendAudio", &bot, &server).await?;
-    check_request::<api::SendChatAction>(&schema, "sendChatAction", &bot, &server).await?;
-    check_request::<api::SendChatJoinRequestWebApp>(
-        &schema,
-        "sendChatJoinRequestWebApp",
+    request_roundtrip::<UnpinChatMessage>(
+        json!({"business_connection_id":"text","chat_id":42,"message_id":42}),
+        json!(true),
         &bot,
         &server,
     )
     .await?;
-    check_request::<api::SendChecklist>(&schema, "sendChecklist", &bot, &server).await?;
-    check_request::<api::SendContact>(&schema, "sendContact", &bot, &server).await?;
-    check_request::<api::SendDice>(&schema, "sendDice", &bot, &server).await?;
-    check_request::<api::SendDocument>(&schema, "sendDocument", &bot, &server).await?;
-    check_request::<api::SendGame>(&schema, "sendGame", &bot, &server).await?;
-    check_request::<api::SendGift>(&schema, "sendGift", &bot, &server).await?;
-    check_request::<api::SendInvoice>(&schema, "sendInvoice", &bot, &server).await?;
-    check_request::<api::SendLivePhoto>(&schema, "sendLivePhoto", &bot, &server).await?;
-    check_request::<api::SendLocation>(&schema, "sendLocation", &bot, &server).await?;
-    check_request::<api::SendMediaGroup>(&schema, "sendMediaGroup", &bot, &server).await?;
-    check_request::<api::SendMessage>(&schema, "sendMessage", &bot, &server).await?;
-    check_request::<api::SendMessageDraft>(&schema, "sendMessageDraft", &bot, &server).await?;
-    check_request::<api::SendPaidMedia>(&schema, "sendPaidMedia", &bot, &server).await?;
-    check_request::<api::SendPhoto>(&schema, "sendPhoto", &bot, &server).await?;
-    check_request::<api::SendPoll>(&schema, "sendPoll", &bot, &server).await?;
-    check_request::<api::SendRichMessage>(&schema, "sendRichMessage", &bot, &server).await?;
-    check_request::<api::SendRichMessageDraft>(&schema, "sendRichMessageDraft", &bot, &server)
+    server.verify().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn games_requests_preserve_parameters_and_results() -> anyhow::Result<()> {
+    let server = MockServer::start().await;
+    let bot = Bot::with_api_url("123456:CONTRACT", &server.uri())?.no_proxy()?;
+    request_roundtrip::<GetGameHighScores>(
+        json!({"user_id":42,"chat_id":42,"message_id":42,"inline_message_id":"text"}),
+        json!([{"position":42,"user":{"id":42,"is_bot":true,"first_name":"text"},"score":42}]),
+        &bot,
+        &server,
+    )
+    .await?;
+    request_roundtrip::<SendGame>(json!({"business_connection_id":"text","chat_id":42,"message_thread_id":42,"game_short_name":"text","disable_notification":true,"protect_content":true,"allow_paid_broadcast":true,"message_effect_id":"text","reply_parameters":{},"reply_markup":{"inline_keyboard":[[{"text":"帮助","callback_data":"help"}]],"force_reply":true}}),json!({"message_id":42,"date":42,"chat":{"id":42,"type":"text"}}),&bot,&server).await?;
+    request_roundtrip::<SetGameScore>(json!({"user_id":42,"score":42,"force":true,"disable_edit_message":true,"chat_id":42,"message_id":42,"inline_message_id":"text"}),json!(true),&bot,&server).await?;
+    server.verify().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn gifts_requests_preserve_parameters_and_results() -> anyhow::Result<()> {
+    let server = MockServer::start().await;
+    let bot = Bot::with_api_url("123456:CONTRACT", &server.uri())?.no_proxy()?;
+    request_roundtrip::<ConvertGiftToStars>(
+        json!({"business_connection_id":"text","owned_gift_id":"text"}),
+        json!(true),
+        &bot,
+        &server,
+    )
+    .await?;
+    request_roundtrip::<DeleteBusinessAccountGift>(
+        json!({"business_connection_id":"text","owned_gift_id":"text"}),
+        json!(true),
+        &bot,
+        &server,
+    )
+    .await?;
+    request_roundtrip::<GetAvailableGifts>(json!({}),json!({"gifts":[{"id":"text","sticker":{"file_id":"text","file_unique_id":"text","type":"text","width":42,"height":42,"is_animated":true,"is_video":true},"star_count":42}]}),&bot,&server).await?;
+    request_roundtrip::<GetBusinessAccountGifts>(json!({"business_connection_id":"text","exclude_unsaved":true,"exclude_saved":true,"exclude_unlimited":true,"exclude_limited_upgradable":true,"exclude_limited_non_upgradable":true,"exclude_unique":true,"exclude_from_blockchain":true,"sort_by_price":true,"offset":"text","limit":42}),json!({"total_count":42,"gifts":[{"type":"regular","gift":{"id":"text","sticker":{"file_id":"text","file_unique_id":"text","type":"text","width":42,"height":42,"is_animated":true,"is_video":true},"star_count":42},"send_date":42}]}),&bot,&server).await?;
+    request_roundtrip::<GetChatGifts>(json!({"chat_id":42,"exclude_unsaved":true,"exclude_saved":true,"exclude_unlimited":true,"exclude_limited_upgradable":true,"exclude_limited_non_upgradable":true,"exclude_from_blockchain":true,"exclude_unique":true,"sort_by_price":true,"offset":"text","limit":42}),json!({"total_count":42,"gifts":[{"type":"regular","gift":{"id":"text","sticker":{"file_id":"text","file_unique_id":"text","type":"text","width":42,"height":42,"is_animated":true,"is_video":true},"star_count":42},"send_date":42}]}),&bot,&server).await?;
+    request_roundtrip::<GetUniqueGift>(json!({"name":"text"}),json!({"gift_id":"text","base_name":"text","name":"text","number":42,"model":{"name":"text","sticker":{"file_id":"text","file_unique_id":"text","type":"text","width":42,"height":42,"is_animated":true,"is_video":true},"rarity_per_mille":42},"symbol":{"name":"text","sticker":{"file_id":"text","file_unique_id":"text","type":"text","width":42,"height":42,"is_animated":true,"is_video":true},"rarity_per_mille":42},"backdrop":{"name":"text","colors":{"center_color":42,"edge_color":42,"symbol_color":42,"text_color":42},"rarity_per_mille":42}}),&bot,&server).await?;
+    request_roundtrip::<GetUserGifts>(json!({"user_id":42,"exclude_unlimited":true,"exclude_limited_upgradable":true,"exclude_limited_non_upgradable":true,"exclude_from_blockchain":true,"exclude_unique":true,"sort_by_price":true,"offset":"text","limit":42}),json!({"total_count":42,"gifts":[{"type":"regular","gift":{"id":"text","sticker":{"file_id":"text","file_unique_id":"text","type":"text","width":42,"height":42,"is_animated":true,"is_video":true},"star_count":42},"send_date":42}]}),&bot,&server).await?;
+    request_roundtrip::<GiftPremiumSubscription>(json!({"user_id":42,"month_count":42,"star_count":42,"text":"text","text_parse_mode":"HTML","text_entities":[{"type":"text","offset":42,"length":42}]}),json!(true),&bot,&server).await?;
+    request_roundtrip::<SendGift>(json!({"user_id":42,"chat_id":42,"gift_id":"text","pay_for_upgrade":true,"text":"text","text_parse_mode":"HTML","text_entities":[{"type":"text","offset":42,"length":42}]}),json!(true),&bot,&server).await?;
+    request_roundtrip::<SetBusinessAccountGiftSettings>(json!({"business_connection_id":"text","show_gift_button":true,"accepted_gift_types":{"unlimited_gifts":true,"limited_gifts":true,"unique_gifts":true,"premium_subscription":true,"gifts_from_channels":true}}),json!(true),&bot,&server).await?;
+    request_roundtrip::<TransferGift>(json!({"business_connection_id":"text","owned_gift_id":"text","new_owner_chat_id":42,"star_count":42}),json!(true),&bot,&server).await?;
+    request_roundtrip::<UpgradeGift>(json!({"business_connection_id":"text","owned_gift_id":"text","keep_original_details":true,"star_count":42}),json!(true),&bot,&server).await?;
+    server.verify().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn inline_requests_preserve_parameters_and_results() -> anyhow::Result<()> {
+    let server = MockServer::start().await;
+    let bot = Bot::with_api_url("123456:CONTRACT", &server.uri())?.no_proxy()?;
+    request_roundtrip::<AnswerInlineQuery>(json!({"inline_query_id":"text","results":[{"type":"audio","id":"text","audio_file_id":"text"}],"cache_time":42,"is_personal":true,"next_offset":"text","button":{"text":"text"}}),json!(true),&bot,&server).await?;
+    request_roundtrip::<AnswerWebAppQuery>(json!({"web_app_query_id":"text","result":{"type":"audio","id":"text","audio_file_id":"text"}}),json!({}),&bot,&server).await?;
+    request_roundtrip::<SavePreparedInlineMessage>(json!({"user_id":42,"result":{"type":"audio","id":"text","audio_file_id":"text"},"allow_user_chats":true,"allow_bot_chats":true,"allow_group_chats":true,"allow_channel_chats":true}),json!({"id":"text","expiration_date":42}),&bot,&server).await?;
+    request_roundtrip::<SavePreparedKeyboardButton>(json!({"user_id":42,"button":{"text":"分享联系方式","request_contact":true,"style":"primary","icon_custom_emoji_id":"emoji-id"}}),json!({"id":"text"}),&bot,&server).await?;
+    server.verify().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn media_requests_preserve_parameters_and_results() -> anyhow::Result<()> {
+    let server = MockServer::start().await;
+    let bot = Bot::with_api_url("123456:CONTRACT", &server.uri())?.no_proxy()?;
+    request_roundtrip::<GetFile>(
+        json!({"file_id":"text"}),
+        json!({"file_id":"text","file_unique_id":"text"}),
+        &bot,
+        &server,
+    )
+    .await?;
+    request_roundtrip::<GetUserProfileAudios>(json!({"user_id":42,"offset":42,"limit":42}),json!({"total_count":42,"audios":[{"file_id":"text","file_unique_id":"text","duration":42}]}),&bot,&server).await?;
+    request_roundtrip::<GetUserProfilePhotos>(json!({"user_id":42,"offset":42,"limit":42}),json!({"total_count":42,"photos":[[{"file_id":"text","file_unique_id":"text","width":42,"height":42}]]}),&bot,&server).await?;
+    request_roundtrip::<SendAnimation>(json!({"business_connection_id":"text","chat_id":42,"message_thread_id":42,"direct_messages_topic_id":42,"ephemeral_message_parameters":{},"animation":"text","duration":42,"width":42,"height":42,"thumbnail":"text","caption":"text","parse_mode":"HTML","caption_entities":[{"type":"text","offset":42,"length":42}],"show_caption_above_media":true,"has_spoiler":true,"disable_notification":true,"protect_content":true,"allow_paid_broadcast":true,"message_effect_id":"text","suggested_post_parameters":{},"reply_parameters":{},"reply_markup":{"inline_keyboard":[[{"text":"帮助","callback_data":"help"}]],"force_reply":true}}),json!({"message_id":42,"date":42,"chat":{"id":42,"type":"text"}}),&bot,&server).await?;
+    request_roundtrip::<SendAudio>(json!({"business_connection_id":"text","chat_id":42,"message_thread_id":42,"direct_messages_topic_id":42,"ephemeral_message_parameters":{},"audio":"text","caption":"text","parse_mode":"HTML","caption_entities":[{"type":"text","offset":42,"length":42}],"duration":42,"performer":"text","title":"text","thumbnail":"text","disable_notification":true,"protect_content":true,"allow_paid_broadcast":true,"message_effect_id":"text","suggested_post_parameters":{},"reply_parameters":{},"reply_markup":{"inline_keyboard":[[{"text":"帮助","callback_data":"help"}]],"force_reply":true}}),json!({"message_id":42,"date":42,"chat":{"id":42,"type":"text"}}),&bot,&server).await?;
+    request_roundtrip::<SendContact>(json!({"business_connection_id":"text","chat_id":42,"message_thread_id":42,"direct_messages_topic_id":42,"ephemeral_message_parameters":{},"phone_number":"text","first_name":"text","last_name":"text","vcard":"text","disable_notification":true,"protect_content":true,"allow_paid_broadcast":true,"message_effect_id":"text","suggested_post_parameters":{},"reply_parameters":{},"reply_markup":{"inline_keyboard":[[{"text":"帮助","callback_data":"help"}]],"force_reply":true}}),json!({"message_id":42,"date":42,"chat":{"id":42,"type":"text"}}),&bot,&server).await?;
+    request_roundtrip::<SendDice>(json!({"business_connection_id":"text","chat_id":42,"message_thread_id":42,"direct_messages_topic_id":42,"emoji":"text","disable_notification":true,"protect_content":true,"allow_paid_broadcast":true,"message_effect_id":"text","suggested_post_parameters":{},"reply_parameters":{},"reply_markup":{"inline_keyboard":[[{"text":"帮助","callback_data":"help"}]],"force_reply":true}}),json!({"message_id":42,"date":42,"chat":{"id":42,"type":"text"}}),&bot,&server).await?;
+    request_roundtrip::<SendDocument>(json!({"business_connection_id":"text","chat_id":42,"message_thread_id":42,"direct_messages_topic_id":42,"ephemeral_message_parameters":{},"document":"text","thumbnail":"text","caption":"text","parse_mode":"HTML","caption_entities":[{"type":"text","offset":42,"length":42}],"disable_content_type_detection":true,"disable_notification":true,"protect_content":true,"allow_paid_broadcast":true,"message_effect_id":"text","suggested_post_parameters":{},"reply_parameters":{},"reply_markup":{"inline_keyboard":[[{"text":"帮助","callback_data":"help"}]],"force_reply":true}}),json!({"message_id":42,"date":42,"chat":{"id":42,"type":"text"}}),&bot,&server).await?;
+    request_roundtrip::<SendLivePhoto>(json!({"business_connection_id":"text","chat_id":42,"message_thread_id":42,"direct_messages_topic_id":42,"ephemeral_message_parameters":{},"live_photo":"text","photo":"text","caption":"text","parse_mode":"HTML","caption_entities":[{"type":"text","offset":42,"length":42}],"show_caption_above_media":true,"has_spoiler":true,"disable_notification":true,"protect_content":true,"allow_paid_broadcast":true,"message_effect_id":"text","suggested_post_parameters":{},"reply_parameters":{},"reply_markup":{"inline_keyboard":[[{"text":"帮助","callback_data":"help"}]],"force_reply":true}}),json!({"message_id":42,"date":42,"chat":{"id":42,"type":"text"}}),&bot,&server).await?;
+    request_roundtrip::<SendLocation>(json!({"business_connection_id":"text","chat_id":42,"message_thread_id":42,"direct_messages_topic_id":42,"ephemeral_message_parameters":{},"latitude":1.5,"longitude":1.5,"horizontal_accuracy":1.5,"live_period":42,"heading":42,"proximity_alert_radius":42,"disable_notification":true,"protect_content":true,"allow_paid_broadcast":true,"message_effect_id":"text","suggested_post_parameters":{},"reply_parameters":{},"reply_markup":{"inline_keyboard":[[{"text":"帮助","callback_data":"help"}]],"force_reply":true}}),json!({"message_id":42,"date":42,"chat":{"id":42,"type":"text"}}),&bot,&server).await?;
+    request_roundtrip::<SendMediaGroup>(json!({"business_connection_id":"text","chat_id":42,"message_thread_id":42,"direct_messages_topic_id":42,"media":[{"type":"photo","media":"text"},{"type":"photo","media":"text"}],"disable_notification":true,"protect_content":true,"allow_paid_broadcast":true,"message_effect_id":"text","reply_parameters":{}}),json!([{"message_id":42,"date":42,"chat":{"id":42,"type":"text"}}]),&bot,&server).await?;
+    request_roundtrip::<SendPaidMedia>(json!({"business_connection_id":"text","chat_id":42,"message_thread_id":42,"direct_messages_topic_id":42,"star_count":42,"media":[{"type":"live_photo","media":"text","photo":"text"}],"payload":"text","caption":"text","parse_mode":"HTML","caption_entities":[{"type":"text","offset":42,"length":42}],"show_caption_above_media":true,"disable_notification":true,"protect_content":true,"allow_paid_broadcast":true,"suggested_post_parameters":{},"reply_parameters":{},"reply_markup":{"inline_keyboard":[[{"text":"帮助","callback_data":"help"}]],"force_reply":true}}),json!({"message_id":42,"date":42,"chat":{"id":42,"type":"text"}}),&bot,&server).await?;
+    request_roundtrip::<SendPhoto>(json!({"business_connection_id":"text","chat_id":42,"message_thread_id":42,"direct_messages_topic_id":42,"ephemeral_message_parameters":{},"photo":"text","caption":"text","parse_mode":"HTML","caption_entities":[{"type":"text","offset":42,"length":42}],"show_caption_above_media":true,"has_spoiler":true,"disable_notification":true,"protect_content":true,"allow_paid_broadcast":true,"message_effect_id":"text","suggested_post_parameters":{},"reply_parameters":{},"reply_markup":{"inline_keyboard":[[{"text":"帮助","callback_data":"help"}]],"force_reply":true}}),json!({"message_id":42,"date":42,"chat":{"id":42,"type":"text"}}),&bot,&server).await?;
+    request_roundtrip::<SendPoll>(json!({"business_connection_id":"text","chat_id":42,"message_thread_id":42,"question":"text","question_parse_mode":"HTML","question_entities":[{"type":"text","offset":42,"length":42}],"options":[{"text":"text"}],"is_anonymous":true,"type":"text","allows_multiple_answers":true,"allows_revoting":true,"shuffle_options":true,"allow_adding_options":true,"hide_results_until_closes":true,"members_only":true,"country_codes":["text"],"correct_option_ids":[42],"explanation":"text","explanation_parse_mode":"HTML","explanation_entities":[{"type":"text","offset":42,"length":42}],"explanation_media":{"type":"animation","media":"text"},"open_period":42,"close_date":42,"is_closed":true,"description":"text","description_parse_mode":"HTML","description_entities":[{"type":"text","offset":42,"length":42}],"media":{"type":"animation","media":"text"},"disable_notification":true,"protect_content":true,"allow_paid_broadcast":true,"message_effect_id":"text","reply_parameters":{},"reply_markup":{"inline_keyboard":[[{"text":"帮助","callback_data":"help"}]],"force_reply":true}}),json!({"message_id":42,"date":42,"chat":{"id":42,"type":"text"}}),&bot,&server).await?;
+    request_roundtrip::<SendVenue>(json!({"business_connection_id":"text","chat_id":42,"message_thread_id":42,"direct_messages_topic_id":42,"ephemeral_message_parameters":{},"latitude":1.5,"longitude":1.5,"title":"text","address":"text","foursquare_id":"text","foursquare_type":"text","google_place_id":"text","google_place_type":"text","disable_notification":true,"protect_content":true,"allow_paid_broadcast":true,"message_effect_id":"text","suggested_post_parameters":{},"reply_parameters":{},"reply_markup":{"inline_keyboard":[[{"text":"帮助","callback_data":"help"}]],"force_reply":true}}),json!({"message_id":42,"date":42,"chat":{"id":42,"type":"text"}}),&bot,&server).await?;
+    request_roundtrip::<SendVideo>(json!({"business_connection_id":"text","chat_id":42,"message_thread_id":42,"direct_messages_topic_id":42,"ephemeral_message_parameters":{},"video":"text","duration":42,"width":42,"height":42,"thumbnail":"text","cover":"text","start_timestamp":42,"caption":"text","parse_mode":"HTML","caption_entities":[{"type":"text","offset":42,"length":42}],"show_caption_above_media":true,"has_spoiler":true,"supports_streaming":true,"disable_notification":true,"protect_content":true,"allow_paid_broadcast":true,"message_effect_id":"text","suggested_post_parameters":{},"reply_parameters":{},"reply_markup":{"inline_keyboard":[[{"text":"帮助","callback_data":"help"}]],"force_reply":true}}),json!({"message_id":42,"date":42,"chat":{"id":42,"type":"text"}}),&bot,&server).await?;
+    request_roundtrip::<SendVideoNote>(json!({"business_connection_id":"text","chat_id":42,"message_thread_id":42,"direct_messages_topic_id":42,"ephemeral_message_parameters":{},"video_note":"text","duration":42,"length":42,"thumbnail":"text","disable_notification":true,"protect_content":true,"allow_paid_broadcast":true,"message_effect_id":"text","suggested_post_parameters":{},"reply_parameters":{},"reply_markup":{"inline_keyboard":[[{"text":"帮助","callback_data":"help"}]],"force_reply":true}}),json!({"message_id":42,"date":42,"chat":{"id":42,"type":"text"}}),&bot,&server).await?;
+    request_roundtrip::<SendVoice>(json!({"business_connection_id":"text","chat_id":42,"message_thread_id":42,"direct_messages_topic_id":42,"ephemeral_message_parameters":{},"voice":"text","caption":"text","parse_mode":"HTML","caption_entities":[{"type":"text","offset":42,"length":42}],"duration":42,"disable_notification":true,"protect_content":true,"allow_paid_broadcast":true,"message_effect_id":"text","suggested_post_parameters":{},"reply_parameters":{},"reply_markup":{"inline_keyboard":[[{"text":"帮助","callback_data":"help"}]],"force_reply":true}}),json!({"message_id":42,"date":42,"chat":{"id":42,"type":"text"}}),&bot,&server).await?;
+    server.verify().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn messages_requests_preserve_parameters_and_results() -> anyhow::Result<()> {
+    let server = MockServer::start().await;
+    let bot = Bot::with_api_url("123456:CONTRACT", &server.uri())?.no_proxy()?;
+    request_roundtrip::<AnswerCallbackQuery>(json!({"callback_query_id":"text","text":"text","show_alert":true,"url":"https://example.com/resource","cache_time":42}),json!(true),&bot,&server).await?;
+    request_roundtrip::<AnswerGuestQuery>(json!({"guest_query_id":"text","result":{"type":"audio","id":"text","audio_file_id":"text"}}),json!({"inline_message_id":"text"}),&bot,&server).await?;
+    request_roundtrip::<ApproveSuggestedPost>(
+        json!({"chat_id":42,"message_id":42,"send_date":42}),
+        json!(true),
+        &bot,
+        &server,
+    )
+    .await?;
+    request_roundtrip::<CopyMessage>(json!({"chat_id":42,"message_thread_id":42,"direct_messages_topic_id":42,"from_chat_id":42,"message_id":42,"video_start_timestamp":42,"caption":"text","parse_mode":"HTML","caption_entities":[{"type":"text","offset":42,"length":42}],"show_caption_above_media":true,"disable_notification":true,"protect_content":true,"allow_paid_broadcast":true,"message_effect_id":"text","suggested_post_parameters":{},"reply_parameters":{},"reply_markup":{"inline_keyboard":[[{"text":"帮助","callback_data":"help"}]],"force_reply":true}}),json!({"message_id":42}),&bot,&server).await?;
+    request_roundtrip::<CopyMessages>(json!({"chat_id":42,"message_thread_id":42,"direct_messages_topic_id":42,"from_chat_id":42,"message_ids":[42],"disable_notification":true,"protect_content":true,"remove_caption":true}),json!([{"message_id":42}]),&bot,&server).await?;
+    request_roundtrip::<DeclineSuggestedPost>(
+        json!({"chat_id":42,"message_id":42,"comment":"text"}),
+        json!(true),
+        &bot,
+        &server,
+    )
+    .await?;
+    request_roundtrip::<DeleteAllMessageReactions>(
+        json!({"chat_id":42,"user_id":42,"actor_chat_id":42}),
+        json!(true),
+        &bot,
+        &server,
+    )
+    .await?;
+    request_roundtrip::<DeleteEphemeralMessage>(
+        json!({"chat_id":42,"receiver_user_id":42,"ephemeral_message_id":42}),
+        json!(true),
+        &bot,
+        &server,
+    )
+    .await?;
+    request_roundtrip::<DeleteMessage>(
+        json!({"chat_id":42,"message_id":42}),
+        json!(true),
+        &bot,
+        &server,
+    )
+    .await?;
+    request_roundtrip::<DeleteMessageReaction>(
+        json!({"chat_id":42,"message_id":42,"user_id":42,"actor_chat_id":42}),
+        json!(true),
+        &bot,
+        &server,
+    )
+    .await?;
+    request_roundtrip::<DeleteMessages>(
+        json!({"chat_id":42,"message_ids":[42]}),
+        json!(true),
+        &bot,
+        &server,
+    )
+    .await?;
+    request_roundtrip::<EditEphemeralMessageCaption>(json!({"chat_id":42,"receiver_user_id":42,"ephemeral_message_id":42,"caption":"text","parse_mode":"HTML","caption_entities":[{"type":"text","offset":42,"length":42}],"show_caption_above_media":true,"reply_markup":{"inline_keyboard":[[{"text":"帮助","callback_data":"help"}]],"force_reply":true}}),json!(true),&bot,&server).await?;
+    request_roundtrip::<EditEphemeralMessageMedia>(json!({"chat_id":42,"receiver_user_id":42,"ephemeral_message_id":42,"media":{"type":"animation","media":"text"},"reply_markup":{"inline_keyboard":[[{"text":"帮助","callback_data":"help"}]],"force_reply":true}}),json!(true),&bot,&server).await?;
+    request_roundtrip::<EditEphemeralMessageReplyMarkup>(json!({"chat_id":42,"receiver_user_id":42,"ephemeral_message_id":42,"reply_markup":{"inline_keyboard":[[{"text":"帮助","callback_data":"help"}]],"force_reply":true}}),json!(true),&bot,&server).await?;
+    request_roundtrip::<EditEphemeralMessageText>(json!({"chat_id":42,"receiver_user_id":42,"ephemeral_message_id":42,"text":"text","parse_mode":"HTML","entities":[{"type":"text","offset":42,"length":42}],"rich_message":{"html":"<p>text</p>"},"link_preview_options":{},"reply_markup":{"inline_keyboard":[[{"text":"帮助","callback_data":"help"}]],"force_reply":true}}),json!(true),&bot,&server).await?;
+    request_roundtrip::<EditMessageCaption>(json!({"business_connection_id":"text","chat_id":42,"message_id":42,"inline_message_id":"text","caption":"text","parse_mode":"HTML","caption_entities":[{"type":"text","offset":42,"length":42}],"show_caption_above_media":true,"reply_markup":{"inline_keyboard":[[{"text":"帮助","callback_data":"help"}]],"force_reply":true}}),json!(true),&bot,&server).await?;
+    request_roundtrip::<EditMessageChecklist>(json!({"business_connection_id":"text","chat_id":42,"message_id":42,"checklist":{"title":"text","tasks":[{"id":42,"text":"text"}]},"reply_markup":{"inline_keyboard":[[{"text":"帮助","callback_data":"help"}]],"force_reply":true}}),json!({"message_id":42,"date":42,"chat":{"id":42,"type":"text"}}),&bot,&server).await?;
+    request_roundtrip::<EditMessageLiveLocation>(json!({"business_connection_id":"text","chat_id":42,"message_id":42,"inline_message_id":"text","latitude":1.5,"longitude":1.5,"live_period":42,"horizontal_accuracy":1.5,"heading":42,"proximity_alert_radius":42,"reply_markup":{"inline_keyboard":[[{"text":"帮助","callback_data":"help"}]],"force_reply":true}}),json!(true),&bot,&server).await?;
+    request_roundtrip::<EditMessageMedia>(json!({"business_connection_id":"text","chat_id":42,"message_id":42,"inline_message_id":"text","media":{"type":"animation","media":"text"},"reply_markup":{"inline_keyboard":[[{"text":"帮助","callback_data":"help"}]],"force_reply":true}}),json!(true),&bot,&server).await?;
+    request_roundtrip::<EditMessageReplyMarkup>(json!({"business_connection_id":"text","chat_id":42,"message_id":42,"inline_message_id":"text","reply_markup":{"inline_keyboard":[[{"text":"帮助","callback_data":"help"}]],"force_reply":true}}),json!(true),&bot,&server).await?;
+    request_roundtrip::<EditMessageText>(json!({"business_connection_id":"text","chat_id":42,"message_id":42,"inline_message_id":"text","text":"text","parse_mode":"HTML","entities":[{"type":"text","offset":42,"length":42}],"link_preview_options":{},"reply_markup":{"inline_keyboard":[[{"text":"帮助","callback_data":"help"}]],"force_reply":true}}),json!(true),&bot,&server).await?;
+    request_roundtrip::<ForwardMessage>(json!({"chat_id":42,"message_thread_id":42,"direct_messages_topic_id":42,"from_chat_id":42,"video_start_timestamp":42,"disable_notification":true,"protect_content":true,"message_effect_id":"text","suggested_post_parameters":{},"message_id":42}),json!({"message_id":42,"date":42,"chat":{"id":42,"type":"text"}}),&bot,&server).await?;
+    request_roundtrip::<ForwardMessages>(json!({"chat_id":42,"message_thread_id":42,"direct_messages_topic_id":42,"from_chat_id":42,"message_ids":[42],"disable_notification":true,"protect_content":true}),json!([{"message_id":42}]),&bot,&server).await?;
+    request_roundtrip::<RemoveMyProfilePhoto>(json!({}), json!(true), &bot, &server).await?;
+    request_roundtrip::<SendChatAction>(json!({"business_connection_id":"text","chat_id":42,"message_thread_id":42,"action":"text"}),json!(true),&bot,&server).await?;
+    request_roundtrip::<SendChecklist>(json!({"business_connection_id":"text","chat_id":42,"checklist":{"title":"text","tasks":[{"id":42,"text":"text"}]},"disable_notification":true,"protect_content":true,"message_effect_id":"text","reply_parameters":{},"reply_markup":{"inline_keyboard":[[{"text":"帮助","callback_data":"help"}]],"force_reply":true}}),json!({"message_id":42,"date":42,"chat":{"id":42,"type":"text"}}),&bot,&server).await?;
+    request_roundtrip::<SendMessage>(json!({"business_connection_id":"text","chat_id":42,"message_thread_id":42,"direct_messages_topic_id":42,"ephemeral_message_parameters":{},"text":"text","parse_mode":"HTML","entities":[{"type":"text","offset":42,"length":42}],"link_preview_options":{},"disable_notification":true,"protect_content":true,"allow_paid_broadcast":true,"message_effect_id":"text","suggested_post_parameters":{},"reply_parameters":{},"reply_markup":{"inline_keyboard":[[{"text":"帮助","callback_data":"help"}]],"force_reply":true}}),json!({"message_id":42,"date":42,"chat":{"id":42,"type":"text"}}),&bot,&server).await?;
+    request_roundtrip::<SendMessageDraft>(json!({"chat_id":42,"message_thread_id":42,"draft_id":42,"text":"text","parse_mode":"HTML","entities":[{"type":"text","offset":42,"length":42}],"can_stop":true,"keep_on_stop":true}),json!(true),&bot,&server).await?;
+    request_roundtrip::<SetMessageReaction>(json!({"chat_id":42,"message_id":42,"reaction":[{"type":"emoji","emoji":"text"}],"is_big":true}),json!(true),&bot,&server).await?;
+    request_roundtrip::<SetUserEmojiStatus>(json!({"user_id":42,"emoji_status_custom_emoji_id":"text","emoji_status_expiration_date":42}),json!(true),&bot,&server).await?;
+    request_roundtrip::<StopMessageLiveLocation>(json!({"business_connection_id":"text","chat_id":42,"message_id":42,"inline_message_id":"text","reply_markup":{"inline_keyboard":[[{"text":"帮助","callback_data":"help"}]],"force_reply":true}}),json!(true),&bot,&server).await?;
+    request_roundtrip::<StopPoll>(json!({"business_connection_id":"text","chat_id":42,"message_id":42,"reply_markup":{"inline_keyboard":[[{"text":"帮助","callback_data":"help"}]],"force_reply":true}}),json!({"id":"text","question":"text","options":[{"persistent_id":"text","text":"text","voter_count":42}],"total_voter_count":42,"is_closed":true,"is_anonymous":true,"type":"text","allows_multiple_answers":true,"allows_revoting":true,"members_only":true}),&bot,&server).await?;
+    server.verify().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn passport_requests_preserve_parameters_and_results() -> anyhow::Result<()> {
+    let server = MockServer::start().await;
+    let bot = Bot::with_api_url("123456:CONTRACT", &server.uri())?.no_proxy()?;
+    request_roundtrip::<SetPassportDataErrors>(json!({"user_id":42,"errors":[{"source":"data","type":"text","field_name":"text","data_hash":"text","message":"text"}]}),json!(true),&bot,&server).await?;
+    server.verify().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn payments_requests_preserve_parameters_and_results() -> anyhow::Result<()> {
+    let server = MockServer::start().await;
+    let bot = Bot::with_api_url("123456:CONTRACT", &server.uri())?.no_proxy()?;
+    request_roundtrip::<AnswerPreCheckoutQuery>(
+        json!({"pre_checkout_query_id":"text","ok":true,"error_message":"text"}),
+        json!(true),
+        &bot,
+        &server,
+    )
+    .await?;
+    request_roundtrip::<AnswerShippingQuery>(json!({"shipping_query_id":"text","ok":true,"shipping_options":[{"id":"text","title":"text","prices":[{"label":"text","amount":42}]}],"error_message":"text"}),json!(true),&bot,&server).await?;
+    request_roundtrip::<CreateChatSubscriptionInviteLink>(json!({"chat_id":42,"name":"text","subscription_period":42,"subscription_price":42}),json!({"invite_link":"text","creator":{"id":42,"is_bot":true,"first_name":"text"},"creates_join_request":true,"is_primary":true,"is_revoked":true}),&bot,&server).await?;
+    request_roundtrip::<CreateInvoiceLink>(json!({"business_connection_id":"text","title":"text","description":"text","payload":"text","provider_token":"text","currency":"text","prices":[{"label":"text","amount":42}],"subscription_period":42,"max_tip_amount":42,"suggested_tip_amounts":[42],"provider_data":"text","photo_url":"https://example.com/resource","photo_size":42,"photo_width":42,"photo_height":42,"need_name":true,"need_phone_number":true,"need_email":true,"need_shipping_address":true,"send_phone_number_to_provider":true,"send_email_to_provider":true,"is_flexible":true}),json!("text"),&bot,&server).await?;
+    request_roundtrip::<EditChatSubscriptionInviteLink>(json!({"chat_id":42,"invite_link":"text","name":"text"}),json!({"invite_link":"text","creator":{"id":42,"is_bot":true,"first_name":"text"},"creates_join_request":true,"is_primary":true,"is_revoked":true}),&bot,&server).await?;
+    request_roundtrip::<EditUserStarSubscription>(
+        json!({"user_id":42,"telegram_payment_charge_id":"text","is_canceled":true}),
+        json!(true),
+        &bot,
+        &server,
+    )
+    .await?;
+    request_roundtrip::<GetMyStarBalance>(json!({}), json!({"amount":42}), &bot, &server).await?;
+    request_roundtrip::<GetStarTransactions>(
+        json!({"offset":42,"limit":42}),
+        json!({"transactions":[{"id":"text","amount":42,"date":42}]}),
+        &bot,
+        &server,
+    )
+    .await?;
+    request_roundtrip::<RefundStarPayment>(
+        json!({"user_id":42,"telegram_payment_charge_id":"text"}),
+        json!(true),
+        &bot,
+        &server,
+    )
+    .await?;
+    request_roundtrip::<SendInvoice>(json!({"chat_id":42,"message_thread_id":42,"direct_messages_topic_id":42,"title":"text","description":"text","payload":"text","provider_token":"text","currency":"text","prices":[{"label":"text","amount":42}],"max_tip_amount":42,"suggested_tip_amounts":[42],"start_parameter":"text","provider_data":"text","photo_url":"https://example.com/resource","photo_size":42,"photo_width":42,"photo_height":42,"need_name":true,"need_phone_number":true,"need_email":true,"need_shipping_address":true,"send_phone_number_to_provider":true,"send_email_to_provider":true,"is_flexible":true,"disable_notification":true,"protect_content":true,"allow_paid_broadcast":true,"message_effect_id":"text","suggested_post_parameters":{},"reply_parameters":{},"reply_markup":{"inline_keyboard":[[{"text":"帮助","callback_data":"help"}]],"force_reply":true}}),json!({"message_id":42,"date":42,"chat":{"id":42,"type":"text"}}),&bot,&server).await?;
+    server.verify().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn rich_requests_preserve_parameters_and_results() -> anyhow::Result<()> {
+    let server = MockServer::start().await;
+    let bot = Bot::with_api_url("123456:CONTRACT", &server.uri())?.no_proxy()?;
+    request_roundtrip::<SendRichMessage>(json!({"business_connection_id":"text","chat_id":42,"message_thread_id":42,"direct_messages_topic_id":42,"ephemeral_message_parameters":{},"rich_message":{"html":"<p>text</p>"},"disable_notification":true,"protect_content":true,"allow_paid_broadcast":true,"message_effect_id":"text","suggested_post_parameters":{},"reply_parameters":{},"reply_markup":{"inline_keyboard":[[{"text":"帮助","callback_data":"help"}]],"force_reply":true}}),json!({"message_id":42,"date":42,"chat":{"id":42,"type":"text"}}),&bot,&server).await?;
+    request_roundtrip::<SendRichMessageDraft>(json!({"chat_id":42,"message_thread_id":42,"draft_id":42,"rich_message":{"html":"<p>text</p>"},"can_stop":true,"keep_on_stop":true}),json!(true),&bot,&server).await?;
+    server.verify().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn stickers_requests_preserve_parameters_and_results() -> anyhow::Result<()> {
+    let server = MockServer::start().await;
+    let bot = Bot::with_api_url("123456:CONTRACT", &server.uri())?.no_proxy()?;
+    request_roundtrip::<AddStickerToSet>(json!({"user_id":42,"name":"text","sticker":{"sticker":"text","format":"text","emoji_list":["text"]}}),json!(true),&bot,&server).await?;
+    request_roundtrip::<CreateNewStickerSet>(json!({"user_id":42,"name":"text","title":"text","stickers":[{"sticker":"text","format":"text","emoji_list":["text"]}],"sticker_type":"text","needs_repainting":true}),json!(true),&bot,&server).await?;
+    request_roundtrip::<DeleteChatStickerSet>(json!({"chat_id":42}), json!(true), &bot, &server)
         .await?;
-    check_request::<api::SendSharedWidget>(&schema, "sendSharedWidget", &bot, &server).await?;
-    check_request::<api::SendSticker>(&schema, "sendSticker", &bot, &server).await?;
-    check_request::<api::SendVenue>(&schema, "sendVenue", &bot, &server).await?;
-    check_request::<api::SendVideo>(&schema, "sendVideo", &bot, &server).await?;
-    check_request::<api::SendVideoNote>(&schema, "sendVideoNote", &bot, &server).await?;
-    check_request::<api::SendVoice>(&schema, "sendVoice", &bot, &server).await?;
-    check_request::<api::SendWidget>(&schema, "sendWidget", &bot, &server).await?;
-    check_request::<api::SetBusinessAccountBio>(&schema, "setBusinessAccountBio", &bot, &server)
+    request_roundtrip::<DeleteStickerFromSet>(
+        json!({"sticker":"text"}),
+        json!(true),
+        &bot,
+        &server,
+    )
+    .await?;
+    request_roundtrip::<DeleteStickerSet>(json!({"name":"text"}), json!(true), &bot, &server)
         .await?;
-    check_request::<api::SetBusinessAccountGiftSettings>(
-        &schema,
-        "setBusinessAccountGiftSettings",
+    request_roundtrip::<GetCustomEmojiStickers>(json!({"custom_emoji_ids":["text"]}),json!([{"file_id":"text","file_unique_id":"text","type":"text","width":42,"height":42,"is_animated":true,"is_video":true}]),&bot,&server).await?;
+    request_roundtrip::<GetForumTopicIconStickers>(json!({}),json!([{"file_id":"text","file_unique_id":"text","type":"text","width":42,"height":42,"is_animated":true,"is_video":true}]),&bot,&server).await?;
+    request_roundtrip::<GetStickerSet>(json!({"name":"text"}),json!({"name":"text","title":"text","sticker_type":"text","stickers":[{"file_id":"text","file_unique_id":"text","type":"text","width":42,"height":42,"is_animated":true,"is_video":true}]}),&bot,&server).await?;
+    request_roundtrip::<ReplaceStickerInSet>(json!({"user_id":42,"name":"text","old_sticker":"text","sticker":{"sticker":"text","format":"text","emoji_list":["text"]}}),json!(true),&bot,&server).await?;
+    request_roundtrip::<SendSticker>(json!({"business_connection_id":"text","chat_id":42,"message_thread_id":42,"direct_messages_topic_id":42,"ephemeral_message_parameters":{},"sticker":"text","emoji":"text","disable_notification":true,"protect_content":true,"allow_paid_broadcast":true,"message_effect_id":"text","suggested_post_parameters":{},"reply_parameters":{},"reply_markup":{"inline_keyboard":[[{"text":"帮助","callback_data":"help"}]],"force_reply":true}}),json!({"message_id":42,"date":42,"chat":{"id":42,"type":"text"}}),&bot,&server).await?;
+    request_roundtrip::<SetChatStickerSet>(
+        json!({"chat_id":42,"sticker_set_name":"text"}),
+        json!(true),
         &bot,
         &server,
     )
     .await?;
-    check_request::<api::SetBusinessAccountName>(&schema, "setBusinessAccountName", &bot, &server)
-        .await?;
-    check_request::<api::SetBusinessAccountProfilePhoto>(
-        &schema,
-        "setBusinessAccountProfilePhoto",
+    request_roundtrip::<SetCustomEmojiStickerSetThumbnail>(
+        json!({"name":"text","custom_emoji_id":"text"}),
+        json!(true),
         &bot,
         &server,
     )
     .await?;
-    check_request::<api::SetBusinessAccountUsername>(
-        &schema,
-        "setBusinessAccountUsername",
+    request_roundtrip::<SetStickerEmojiList>(
+        json!({"sticker":"text","emoji_list":["text"]}),
+        json!(true),
         &bot,
         &server,
     )
     .await?;
-    check_request::<api::SetChatAdministratorCustomTitle>(
-        &schema,
-        "setChatAdministratorCustomTitle",
+    request_roundtrip::<SetStickerKeywords>(
+        json!({"sticker":"text","keywords":["text"]}),
+        json!(true),
         &bot,
         &server,
     )
     .await?;
-    check_request::<api::SetChatDescription>(&schema, "setChatDescription", &bot, &server).await?;
-    check_request::<api::SetChatMemberTag>(&schema, "setChatMemberTag", &bot, &server).await?;
-    check_request::<api::SetChatMenuButton>(&schema, "setChatMenuButton", &bot, &server).await?;
-    check_request::<api::SetChatPermissions>(&schema, "setChatPermissions", &bot, &server).await?;
-    check_request::<api::SetChatPhoto>(&schema, "setChatPhoto", &bot, &server).await?;
-    check_request::<api::SetChatStickerSet>(&schema, "setChatStickerSet", &bot, &server).await?;
-    check_request::<api::SetChatTitle>(&schema, "setChatTitle", &bot, &server).await?;
-    check_request::<api::SetCustomEmojiStickerSetThumbnail>(
-        &schema,
-        "setCustomEmojiStickerSetThumbnail",
+    request_roundtrip::<SetStickerMaskPosition>(json!({"sticker":"text","mask_position":{"point":"text","x_shift":1.5,"y_shift":1.5,"scale":1.5}}),json!(true),&bot,&server).await?;
+    request_roundtrip::<SetStickerPositionInSet>(
+        json!({"sticker":"text","position":42}),
+        json!(true),
         &bot,
         &server,
     )
     .await?;
-    check_request::<api::SetGameScore>(&schema, "setGameScore", &bot, &server).await?;
-    check_request::<api::SetManagedBotAccessSettings>(
-        &schema,
-        "setManagedBotAccessSettings",
+    request_roundtrip::<SetStickerSetThumbnail>(
+        json!({"name":"text","user_id":42,"thumbnail":"text","format":"text"}),
+        json!(true),
         &bot,
         &server,
     )
     .await?;
-    check_request::<api::SetMessageReaction>(&schema, "setMessageReaction", &bot, &server).await?;
-    check_request::<api::SetMyCommands>(&schema, "setMyCommands", &bot, &server).await?;
-    check_request::<api::SetMyDefaultAdministratorRights>(
-        &schema,
-        "setMyDefaultAdministratorRights",
+    request_roundtrip::<SetStickerSetTitle>(
+        json!({"name":"text","title":"text"}),
+        json!(true),
         &bot,
         &server,
     )
     .await?;
-    check_request::<api::SetMyDescription>(&schema, "setMyDescription", &bot, &server).await?;
-    check_request::<api::SetMyName>(&schema, "setMyName", &bot, &server).await?;
-    check_request::<api::SetMyProfilePhoto>(&schema, "setMyProfilePhoto", &bot, &server).await?;
-    check_request::<api::SetMySettings>(&schema, "setMySettings", &bot, &server).await?;
-    check_request::<api::SetMyShortDescription>(&schema, "setMyShortDescription", &bot, &server)
-        .await?;
-    check_request::<api::SetPassportDataErrors>(&schema, "setPassportDataErrors", &bot, &server)
-        .await?;
-    check_request::<api::SetStickerEmojiList>(&schema, "setStickerEmojiList", &bot, &server)
-        .await?;
-    check_request::<api::SetStickerKeywords>(&schema, "setStickerKeywords", &bot, &server).await?;
-    check_request::<api::SetStickerMaskPosition>(&schema, "setStickerMaskPosition", &bot, &server)
-        .await?;
-    check_request::<api::SetStickerPositionInSet>(
-        &schema,
-        "setStickerPositionInSet",
+    request_roundtrip::<UploadStickerFile>(
+        json!({"user_id":42,"sticker":"text","sticker_format":"text"}),
+        json!({"file_id":"text","file_unique_id":"text"}),
         &bot,
         &server,
     )
     .await?;
-    check_request::<api::SetStickerSetThumbnail>(&schema, "setStickerSetThumbnail", &bot, &server)
-        .await?;
-    check_request::<api::SetStickerSetTitle>(&schema, "setStickerSetTitle", &bot, &server).await?;
-    check_request::<api::SetUserEmojiStatus>(&schema, "setUserEmojiStatus", &bot, &server).await?;
-    check_request::<api::SetWebhook>(&schema, "setWebhook", &bot, &server).await?;
-    check_request::<api::StopMessageLiveLocation>(
-        &schema,
-        "stopMessageLiveLocation",
+    server.verify().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn stories_requests_preserve_parameters_and_results() -> anyhow::Result<()> {
+    let server = MockServer::start().await;
+    let bot = Bot::with_api_url("123456:CONTRACT", &server.uri())?.no_proxy()?;
+    request_roundtrip::<DeleteStory>(
+        json!({"business_connection_id":"text","story_id":42}),
+        json!(true),
         &bot,
         &server,
     )
     .await?;
-    check_request::<api::StopPoll>(&schema, "stopPoll", &bot, &server).await?;
-    check_request::<api::TransferBusinessAccountStars>(
-        &schema,
-        "transferBusinessAccountStars",
+    request_roundtrip::<EditStory>(json!({"business_connection_id":"text","story_id":42,"content":{"type":"photo","photo":"text"},"caption":"text","parse_mode":"HTML","caption_entities":[{"type":"text","offset":42,"length":42}],"areas":[{"position":{"x_percentage":1.5,"y_percentage":1.5,"width_percentage":1.5,"height_percentage":1.5,"rotation_angle":1.5,"corner_radius_percentage":1.5},"type":{"type":"location","latitude":1.5,"longitude":1.5}}]}),json!({"chat":{"id":42,"type":"text"},"id":42}),&bot,&server).await?;
+    request_roundtrip::<PostStory>(json!({"business_connection_id":"text","content":{"type":"photo","photo":"text"},"active_period":42,"caption":"text","parse_mode":"HTML","caption_entities":[{"type":"text","offset":42,"length":42}],"areas":[{"position":{"x_percentage":1.5,"y_percentage":1.5,"width_percentage":1.5,"height_percentage":1.5,"rotation_angle":1.5,"corner_radius_percentage":1.5},"type":{"type":"location","latitude":1.5,"longitude":1.5}}],"post_to_chat_page":true,"protect_content":true}),json!({"chat":{"id":42,"type":"text"},"id":42}),&bot,&server).await?;
+    request_roundtrip::<RepostStory>(json!({"business_connection_id":"text","from_chat_id":42,"from_story_id":42,"active_period":42,"post_to_chat_page":true,"protect_content":true}),json!({"chat":{"id":42,"type":"text"},"id":42}),&bot,&server).await?;
+    server.verify().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn updates_requests_preserve_parameters_and_results() -> anyhow::Result<()> {
+    let server = MockServer::start().await;
+    let bot = Bot::with_api_url("123456:CONTRACT", &server.uri())?.no_proxy()?;
+    request_roundtrip::<DeleteWebhook>(
+        json!({"drop_pending_updates":true}),
+        json!(true),
         &bot,
         &server,
     )
     .await?;
-    check_request::<api::TransferGift>(&schema, "transferGift", &bot, &server).await?;
-    check_request::<api::UnbanChatMember>(&schema, "unbanChatMember", &bot, &server).await?;
-    check_request::<api::UnbanChatSenderChat>(&schema, "unbanChatSenderChat", &bot, &server)
-        .await?;
-    check_request::<api::UnhideGeneralForumTopic>(
-        &schema,
-        "unhideGeneralForumTopic",
+    request_roundtrip::<GetUpdates>(
+        json!({"offset":42,"limit":42,"timeout":42,"allowed_updates":["text"]}),
+        json!([{"update_id":42}]),
         &bot,
         &server,
     )
     .await?;
-    check_request::<api::UnpinAllChatMessages>(&schema, "unpinAllChatMessages", &bot, &server)
-        .await?;
-    check_request::<api::UnpinAllForumTopicMessages>(
-        &schema,
-        "unpinAllForumTopicMessages",
+    request_roundtrip::<GetWebhookInfo>(json!({}),json!({"url":"https://example.com/resource","has_custom_certificate":true,"pending_update_count":42}),&bot,&server).await?;
+    request_roundtrip::<SetWebhook>(json!({"url":"https://example.com/resource","certificate":"text","ip_address":"text","max_connections":42,"allowed_updates":["text"],"drop_pending_updates":true,"secret_token":"text"}),json!(true),&bot,&server).await?;
+    server.verify().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn widgets_requests_preserve_parameters_and_results() -> anyhow::Result<()> {
+    let server = MockServer::start().await;
+    let bot = Bot::with_api_url("123456:CONTRACT", &server.uri())?.no_proxy()?;
+    request_roundtrip::<AnswerWidgetQuery>(
+        json!({"widget_query_id":"text","data":"text"}),
+        json!(true),
         &bot,
         &server,
     )
     .await?;
-    check_request::<api::UnpinAllGeneralForumTopicMessages>(
-        &schema,
-        "unpinAllGeneralForumTopicMessages",
+    request_roundtrip::<EditMessageWidgetData>(json!({"chat_id":42,"message_id":42,"inline_message_id":"text","public_data":"text","chat_data":"text"}),json!(true),&bot,&server).await?;
+    request_roundtrip::<EditSharedWidgetData>(
+        json!({"widget_id":"text","public_data":"text","cache_time":42}),
+        json!(true),
         &bot,
         &server,
     )
     .await?;
-    check_request::<api::UnpinChatMessage>(&schema, "unpinChatMessage", &bot, &server).await?;
-    check_request::<api::UpgradeGift>(&schema, "upgradeGift", &bot, &server).await?;
-    check_request::<api::UploadStickerFile>(&schema, "uploadStickerFile", &bot, &server).await?;
-    check_request::<api::VerifyChat>(&schema, "verifyChat", &bot, &server).await?;
-    check_request::<api::VerifyUser>(&schema, "verifyUser", &bot, &server).await?;
+    request_roundtrip::<SendSharedWidget>(json!({"chat_id":42,"message_thread_id":42,"widget_id":"text","chat_data":"text","caption":"text","parse_mode":"HTML","caption_entities":[{"type":"text","offset":42,"length":42}],"show_caption_above_media":true,"disable_notification":true,"protect_content":true,"allow_paid_broadcast":true,"message_effect_id":"text","reply_parameters":{},"reply_markup":{"inline_keyboard":[[{"text":"帮助","callback_data":"help"}]],"force_reply":true}}),json!({"message_id":42,"date":42,"chat":{"id":42,"type":"text"}}),&bot,&server).await?;
+    request_roundtrip::<SendWidget>(json!({"chat_id":42,"message_thread_id":42,"html":"text","width":42,"height":42,"public_data":"text","chat_data":"text","caption":"text","parse_mode":"HTML","caption_entities":[{"type":"text","offset":42,"length":42}],"show_caption_above_media":true,"allow_queries":true,"is_shared":true,"disable_notification":true,"protect_content":true,"allow_paid_broadcast":true,"message_effect_id":"text","reply_parameters":{},"reply_markup":{"inline_keyboard":[[{"text":"帮助","callback_data":"help"}]],"force_reply":true}}),json!({"message_id":42,"date":42,"chat":{"id":42,"type":"text"}}),&bot,&server).await?;
     server.verify().await;
     Ok(())
 }

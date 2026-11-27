@@ -1,8 +1,8 @@
 //! 验证回复键盘、按钮互斥、客户端回复提示及 JSON/multipart 请求。
 
 use jingzhe::{
-    Bot, EditMessageText, Error, ForceReply, InlineButton, InlineKeyboard, InputFile,
-    KeyboardButton, KeyboardButtonPollType, KeyboardButtonRequestChat,
+    Bot, ChatAdministratorRights, EditMessageText, Error, ForceReply, InlineButton, InlineKeyboard,
+    InputFile, KeyboardButton, KeyboardButtonPollType, KeyboardButtonRequestChat,
     KeyboardButtonRequestManagedBot, KeyboardButtonRequestUsers, KeyboardButtonStyle,
     ReplyKeyboardMarkup, ReplyKeyboardRemove, ReplyMarkup, SendAnimation, SendDocument,
     SendMessage, SendPhoto,
@@ -126,8 +126,14 @@ fn selection_requests_encode_their_full_options() -> anyhow::Result<()> {
         .chat_is_forum(true)
         .chat_has_username(false)
         .chat_is_created(true)
-        .user_administrator_rights(json!({"can_manage_chat": true}))
-        .bot_administrator_rights(json!({"can_manage_chat": true}))
+        .user_administrator_rights(ChatAdministratorRights {
+            can_manage_chat: true,
+            ..Default::default()
+        })
+        .bot_administrator_rights(ChatAdministratorRights {
+            can_manage_chat: true,
+            ..Default::default()
+        })
         .bot_is_member(true)
         .request_title(true)
         .request_username(false)
@@ -145,7 +151,7 @@ fn selection_requests_encode_their_full_options() -> anyhow::Result<()> {
         serde_json::to_value(keyboard)?,
         json!({"keyboard": [[
             {"text": "users", "request_users": {"request_id": -1, "user_is_bot": false, "user_is_premium": true, "max_quantity": 10, "request_name": true, "request_username": true, "request_photo": false}},
-            {"text": "chat", "request_chat": {"request_id": 2, "chat_is_channel": false, "chat_is_forum": true, "chat_has_username": false, "chat_is_created": true, "user_administrator_rights": {"can_manage_chat": true}, "bot_administrator_rights": {"can_manage_chat": true}, "bot_is_member": true, "request_title": true, "request_username": false, "request_photo": true}},
+            {"text": "chat", "request_chat": {"request_id": 2, "chat_is_channel": false, "chat_is_forum": true, "chat_has_username": false, "chat_is_created": true, "user_administrator_rights": {"is_anonymous":false,"can_manage_chat":true,"can_delete_messages":false,"can_manage_video_chats":false,"can_restrict_members":false,"can_promote_members":false,"can_change_info":false,"can_invite_users":false,"can_post_stories":false,"can_edit_stories":false,"can_delete_stories":false,"can_send_welcome_messages":false}, "bot_administrator_rights": {"is_anonymous":false,"can_manage_chat":true,"can_delete_messages":false,"can_manage_video_chats":false,"can_restrict_members":false,"can_promote_members":false,"can_change_info":false,"can_invite_users":false,"can_post_stories":false,"can_edit_stories":false,"can_delete_stories":false,"can_send_welcome_messages":false}, "bot_is_member": true, "request_title": true, "request_username": false, "request_photo": true}},
             {"text": "bot", "request_managed_bot": {"request_id": 3, "suggested_name": "惊蛰", "suggested_username": "jingzhe_test_bot"}}
         ]]})
     );
@@ -314,6 +320,7 @@ async fn multipart_media_carries_the_reply_markup_as_json() -> anyhow::Result<()
 async fn invalid_keyboards_are_returned_as_errors_before_network_io() -> anyhow::Result<()> {
     let server = MockServer::start().await;
     let bot = Bot::with_api_url(TOKEN, &server.uri())?;
+    assert!(serde_json::from_value::<ChatAdministratorRights>(json!(true)).is_err());
     let invalid: Vec<ReplyMarkup> = vec![
         ReplyKeyboardMarkup::new().into(),
         ReplyKeyboardMarkup::new()
@@ -343,12 +350,6 @@ async fn invalid_keyboards_are_returned_as_errors_before_network_io() -> anyhow:
             .row([KeyboardButton::request_users(
                 "bad",
                 KeyboardButtonRequestUsers::new(1).max_quantity(11),
-            )])
-            .into(),
-        ReplyKeyboardMarkup::new()
-            .row([KeyboardButton::request_chat(
-                "bad",
-                KeyboardButtonRequestChat::new(1, false).user_administrator_rights(json!(true)),
             )])
             .into(),
         ReplyKeyboardMarkup::new()
