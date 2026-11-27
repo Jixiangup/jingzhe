@@ -1,0 +1,21 @@
+[package]
+name = "jingzhe-macros"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "惊蛰 Telegram Bot API 库的过程宏"
+readme = "README.md"
+
+[lib]
+name = "jingzhe_macros"
+path = "src/macros.rs"
+proc-macro = true
+
+[dependencies]
+proc-macro-crate.workspace = true
+proc-macro2.workspace = true
+quote.workspace = true
+syn.workspace = true
+
+[lints]
+workspace = true

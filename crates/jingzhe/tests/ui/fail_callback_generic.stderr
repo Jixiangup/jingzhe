@@ -1,0 +1,5 @@
+error: CallbackData 暂不支持泛型枚举
+ --> tests/ui/fail_callback_generic.rs:4:12
+  |
+4 | enum Action<Value> { Page(Value) }
+  |            ^^^^^^^

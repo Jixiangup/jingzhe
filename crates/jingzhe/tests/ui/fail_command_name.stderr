@@ -1,0 +1,13 @@
+error: 命令名须为 1–32 个小写字母、数字或下划线
+ --> tests/ui/fail_command_name.rs:3:18
+  |
+3 | #[command(name = "Invalid-Name")]
+  |                  ^^^^^^^^^^^^^^
+
+warning: unused import: `Context`
+ --> tests/ui/fail_command_name.rs:1:15
+  |
+1 | use jingzhe::{Context, command};
+  |               ^^^^^^^
+  |
+  = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default

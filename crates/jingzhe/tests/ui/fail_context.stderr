@@ -1,0 +1,5 @@
+error: 命令参数必须为 Context 或 Context<State>
+ --> tests/ui/fail_context.rs:4:26
+  |
+4 | async fn start(_context: String) -> anyhow::Result<()> { Ok(()) }
+  |                          ^^^^^^

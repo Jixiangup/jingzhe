@@ -1,0 +1,11 @@
+{
+  "update_id": 1,
+  "message": {
+    "message_id": 7,
+    "date": 1700000000,
+    "chat": {"id": 42, "type": "private"},
+    "from": {"id": 9, "is_bot": false, "first_name": "测试用户"},
+    "text": "/start",
+    "entities": [{"type": "bot_command", "offset": 0, "length": 6}]
+  }
+}
