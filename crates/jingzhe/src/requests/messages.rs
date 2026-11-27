@@ -3,8 +3,8 @@ use serde_json::Value;
 
 use super::{Method, Request};
 use crate::{
-    ChatId, EditMessageResult, Error, InlineKeyboard, Message, ParseMode, ReplyParameters, Result,
-    SentWebAppMessage,
+    ChatId, EditMessageResult, Error, InlineKeyboard, Message, ParseMode, ReplyMarkup,
+    ReplyParameters, Result, SentWebAppMessage,
 };
 
 /// 发送文字消息，默认纯文本，无隐式格式化。
@@ -16,7 +16,7 @@ pub struct SendMessage {
     #[serde(skip_serializing_if = "Option::is_none")]
     parse_mode: Option<ParseMode>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    reply_markup: Option<InlineKeyboard>,
+    reply_markup: Option<ReplyMarkup>,
     #[serde(skip_serializing_if = "Option::is_none")]
     reply_parameters: Option<ReplyParameters>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -45,11 +45,17 @@ impl SendMessage {
 
     setters! { "https://core.telegram.org/bots/api#sendmessage";
         parse_mode: ParseMode => "显式设置格式化模式。",
-        reply_markup: InlineKeyboard => "附加内联键盘。",
         reply_parameters: ReplyParameters => "显式选择被回复的消息。",
         disable_notification: bool => "是否静默发送。",
         protect_content: bool => "是否保护消息内容。",
         message_thread_id: i64 => "选择论坛话题。"
+    }
+
+    /// 设置内联键盘、回复键盘、移除键盘或强制回复提示，不产生网络请求。
+    /// 官方文档：<https://core.telegram.org/bots/api#sendmessage>。
+    pub fn reply_markup(mut self, markup: impl Into<ReplyMarkup>) -> Self {
+        self.reply_markup = Some(markup.into());
+        self
     }
 }
 

@@ -108,6 +108,46 @@ fn keyboard() -> InlineKeyboard {
 
 默认消息为纯文本，显式设置 `ParseMode::Html` 或 `MarkdownV2` 才进行格式化。外部文本可以使用 `escape_html` 或 `escape_markdown_v2`；后者面向普通文本，不适用于代码块或链接目标的特殊转义规则。
 
+### 回复键盘、移除键盘与强制回复
+
+`SendMessage`、`SendPhoto`、`SendDocument` 和 `SendAnimation` 的 `.reply_markup(...)` 接受统一的 `ReplyMarkup`，可直接传入 `InlineKeyboard`、`ReplyKeyboardMarkup`、`ReplyKeyboardRemove` 或 `ForceReply`。序列化使用 Telegram 原始对象格式，不添加枚举标签。原有内联键盘调用保持可用；`EditMessageText` 按官方协议仍只接受内联键盘，不能修改输入区域的回复键盘。
+
+```rust
+use jingzhe::{KeyboardButton, ReplyKeyboardMarkup, SendMessage};
+
+fn menu(chat_id: i64) -> SendMessage {
+    let keyboard = ReplyKeyboardMarkup::new()
+        .row(["帮助", "设置"])
+        .row([
+            KeyboardButton::request_contact("分享联系方式"),
+            KeyboardButton::request_location("分享位置"),
+        ])
+        .resize_keyboard(true)
+        .one_time_keyboard(true)
+        .input_field_placeholder("请选择操作");
+
+    SendMessage::new(chat_id, "请选择操作").reply_markup(keyboard)
+}
+```
+
+回复键盘支持 `is_persistent`、`resize_keyboard`、`one_time_keyboard`、`input_field_placeholder`、`selective` 和 Bot API 10.5 的 `force_reply`。`one_time_keyboard(true)` 仅在使用后隐藏，用户仍可重新打开；彻底移除请发送 `SendMessage::new(chat_id, "键盘已移除").reply_markup(ReplyKeyboardRemove::new())`。
+
+使用 `SendMessage::new(chat_id, "请回复你的问题").reply_markup(ForceReply::new().input_field_placeholder("请输入问题"))` 请求客户端展示回复界面。它不建立持久会话，后续消息仍由应用 State 和处理器管理。移除键盘和 ForceReply 都支持 `selective`，各自必须为 true 的 `remove_keyboard`、`force_reply` 字段由类型固定。
+
+`KeyboardButton::new` 和 `.row(["文字"])` 创建文字按钮。特殊按钮使用互斥构造器：`request_contact`、`request_location`、`request_poll`、`web_app`、`request_users`、`request_chat`、`request_managed_bot`；同时支持 `icon_custom_emoji_id` 和 `KeyboardButtonStyle`。投票类型使用 `KeyboardButtonPollType::any()`、`regular()` 或 `quiz()`。
+
+用户、聊天和受管理机器人选择条件分别使用 `KeyboardButtonRequestUsers`、`KeyboardButtonRequestChat`、`KeyboardButtonRequestManagedBot`。聊天管理员权限条件暂使用官方 `ChatAdministratorRights` JSON 对象，字段及权限子集/超集关系由 Telegram 校验，未提供完整类型化权限模型。
+
+文字按钮发送**普通 Message**，可由 `.on_message(...)` 接收，不触发 `.callback::<Action>(...)`。联系方式、位置、投票及选择结果通过消息或服务事件返回：未建模的 `contact`、`location`、`poll`、`users_shared`、`chat_shared`、`managed_bot_created` 保留在 `Message::extra`；`managed_bot` 保留在 `Update::extra`，可由 `.on_update(...)` 处理。Mini App 的 `web_app_data` 已类型化。返回数据仍需业务校验，不代表用户授权。
+
+特殊按钮仅在私聊可用；回复键盘、移除键盘和 ForceReply 不支持频道及以商业账户名义发送的消息。图标、机器人管理或 Premium 等资格仍由 Telegram 校验。
+
+空键盘、空行、空按钮文字、非 HTTPS Mini App 地址、重复 request_id、无效用户数量及占位文字长度在显式请求编码时返回 `Error::Encode`，不会联网。占位文字按 Unicode 字符计数，范围 1–64；request_id 在同一条消息中必须唯一，用户选择数量范围 1–10。
+
+运行 [`examples/polling.rs`](examples/polling.rs) 后，在私聊发送 `/keyboard`、`/hide_keyboard` 和 `/ask` 即可体验展示、移除和回复提示。
+
+官方文档：[ReplyKeyboardMarkup](https://core.telegram.org/bots/api#replykeyboardmarkup)、[KeyboardButton](https://core.telegram.org/bots/api#keyboardbutton)、[ReplyKeyboardRemove](https://core.telegram.org/bots/api#replykeyboardremove)、[ForceReply](https://core.telegram.org/bots/api#forcereply)。
+
 ## 长轮询
 
 ```sh
@@ -156,7 +196,7 @@ cargo run -p jingzhe --example files
 
 `InputFile::file_id` 复用已有文件，`url` 由 Telegram 下载远程文件，`bytes` 上传内存字节，`path` 直到显式请求才有界读取本地文件。发送图片、文档和动画共享单文件 multipart 支持，JSON 参数仍使用官方字段名。当前上传和下载均限制为 20 MiB；这是库的资源上限，低于 Telegram 部分媒体接口的 50 MB 官方上限，图片还受官方 10 MB 及尺寸限制。未提供多文件媒体组、缩略图上传或流式下载。
 
-Mini App 已提供 `InlineButton::web_app`、`MenuButton::WebApp`、`SetChatMenuButton`、消息中的 `WebAppData` 和 `AnswerWebAppQuery`。后者的 InlineQueryResult 暂以原始 JSON Value 提供，不宣称所有 Mini App 结果类型都已建模。用户输入和 Mini App 数据必须由业务验证。
+Mini App 已提供 `InlineButton::web_app`、`KeyboardButton::web_app`、`MenuButton::WebApp`、`SetChatMenuButton`、消息中的 `WebAppData` 和 `AnswerWebAppQuery`。后者的 InlineQueryResult 暂以原始 JSON Value 提供，不宣称所有 Mini App 结果类型都已建模。用户输入和 Mini App 数据必须由业务验证。
 
 ## 配置与代理
 
@@ -183,7 +223,7 @@ Mini App 已提供 `InlineButton::web_app`、`MenuButton::WebApp`、`SetChatMenu
 
 ## 协议覆盖
 
-以下表格是本次内置范围，链接均为 Telegram 官方文档。可选字段只支持表中明确列出的常用参数，其余可通过自定义 Request 扩展。
+以下表格是本次内置范围，链接均为 Telegram 官方文档。可选字段只支持表中明确列出的常用参数，其余可通过自定义 Request 扩展。发送文字和媒体的 reply_markup 支持四种键盘/回复界面对象，编辑文字的 reply_markup 仅支持 InlineKeyboard。
 
 | 请求 | 返回 | 已支持参数 |
 | --- | --- | --- |
@@ -212,7 +252,7 @@ BotFullInfo 覆盖 10.5 当前字段。Message、User、Chat、Update 及媒体�
 
 ## 验证与许可证
 
-所有测试均位于 `tests/`，包括 API JSON/multipart、文件、Token 和代理脱敏、代理转发、Context/State、命令路由、回调边界、长轮询、Webhook 和配置覆盖。`tests/macros.rs` 使用 trybuild 执行真实编译通过与失败案例。
+所有测试均位于 `tests/`，包括 API JSON/multipart、文件、回复键盘及消息标记、Token 和代理脱敏、代理转发、Context/State、命令路由、回调边界、长轮询、Webhook 和配置覆盖。`tests/macros.rs` 使用 trybuild 执行真实编译通过与失败案例。
 
 ```sh
 cargo fmt --all -- --check

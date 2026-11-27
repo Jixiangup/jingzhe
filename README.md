@@ -27,7 +27,7 @@ cargo run -p jingzhe --example get_me
 cargo run -p jingzhe --example polling
 ```
 
-`get_me` 查询机器人信息；`polling` 示例包含命令、State、普通消息、类型化按钮、回调兜底、显式发布命令菜单、错误观察和 Ctrl-C 退出。
+`get_me` 查询机器人信息；`polling` 示例包含命令、State、普通消息、类型化内联按钮、回复键盘、回调兜底、显式发布命令菜单、错误观察和 Ctrl-C 退出。在私聊中可用 `/keyboard` 展示回复键盘、`/hide_keyboard` 移除键盘、`/ask` 展示回复提示。
 
 最小 API 调用如下。下面的独立片段从进程环境读取 Token，完整示例还会读取 `.env` 和 TOML：
 

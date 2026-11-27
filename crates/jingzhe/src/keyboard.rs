@@ -2,6 +2,58 @@ use serde::{Serialize, Serializer, ser::Error as SerializeError};
 
 use crate::{IntoCallbackData, WebAppInfo};
 
+mod reply;
+
+pub use reply::{
+    ForceReply, KeyboardButton, KeyboardButtonPollType, KeyboardButtonRequestChat,
+    KeyboardButtonRequestManagedBot, KeyboardButtonRequestUsers, KeyboardButtonStyle,
+    ReplyKeyboardMarkup, ReplyKeyboardRemove,
+};
+
+/// 发送消息时的键盘或回复界面，按官方对象格式直接序列化，无额外枚举标签。
+///
+/// `EditMessageText` 仅接受 [`InlineKeyboard`]，不接受本枚举中的其他类型。
+/// 官方文档：<https://core.telegram.org/bots/api#sendmessage>。
+#[derive(Debug, Serialize)]
+#[serde(untagged)]
+pub enum ReplyMarkup {
+    /// 消息下方的内联键盘。
+    InlineKeyboard(InlineKeyboard),
+
+    /// 输入区域的自定义回复键盘。
+    ReplyKeyboard(ReplyKeyboardMarkup),
+
+    /// 移除自定义回复键盘。
+    RemoveKeyboard(ReplyKeyboardRemove),
+
+    /// 请求客户端展示回复界面。
+    ForceReply(ForceReply),
+}
+
+impl From<InlineKeyboard> for ReplyMarkup {
+    fn from(value: InlineKeyboard) -> Self {
+        Self::InlineKeyboard(value)
+    }
+}
+
+impl From<ReplyKeyboardMarkup> for ReplyMarkup {
+    fn from(value: ReplyKeyboardMarkup) -> Self {
+        Self::ReplyKeyboard(value)
+    }
+}
+
+impl From<ReplyKeyboardRemove> for ReplyMarkup {
+    fn from(value: ReplyKeyboardRemove) -> Self {
+        Self::RemoveKeyboard(value)
+    }
+}
+
+impl From<ForceReply> for ReplyMarkup {
+    fn from(value: ForceReply) -> Self {
+        Self::ForceReply(value)
+    }
+}
+
 /// 内联按钮，支持回调、链接与 Mini App。
 /// 官方文档：<https://core.telegram.org/bots/api#inlinekeyboardbutton>。
 #[derive(Debug)]

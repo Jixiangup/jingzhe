@@ -26,7 +26,12 @@ pub use context::Context;
 pub use error::{ApiError, Error, Result};
 pub use files::InputFile;
 pub use jingzhe_macros::{CallbackData, command};
-pub use keyboard::{InlineButton, InlineKeyboard, escape_html, escape_markdown_v2};
+pub use keyboard::{
+    ForceReply, InlineButton, InlineKeyboard, KeyboardButton, KeyboardButtonPollType,
+    KeyboardButtonRequestChat, KeyboardButtonRequestManagedBot, KeyboardButtonRequestUsers,
+    KeyboardButtonStyle, ReplyKeyboardMarkup, ReplyKeyboardRemove, ReplyMarkup, escape_html,
+    escape_markdown_v2,
+};
 pub use requests::*;
 pub use router::{CallbackHandler, CommandDefinition, HandlerError, HandlerFailure};
 #[cfg(feature = "webhook")]

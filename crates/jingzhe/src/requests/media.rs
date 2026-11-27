@@ -2,7 +2,7 @@ use serde::Serialize;
 
 use super::{Method, Request};
 use crate::{
-    ChatId, Error, File, InlineKeyboard, InputFile, Message, ParseMode, ReplyParameters, Result,
+    ChatId, Error, File, InputFile, Message, ParseMode, ReplyMarkup, ReplyParameters, Result,
 };
 
 macro_rules! media_request {
@@ -17,7 +17,7 @@ macro_rules! media_request {
             #[serde(skip_serializing_if = "Option::is_none")]
             parse_mode: Option<ParseMode>,
             #[serde(skip_serializing_if = "Option::is_none")]
-            reply_markup: Option<InlineKeyboard>,
+            reply_markup: Option<ReplyMarkup>,
             #[serde(skip_serializing_if = "Option::is_none")]
             reply_parameters: Option<ReplyParameters>,
         }
@@ -31,8 +31,13 @@ macro_rules! media_request {
             string_setters! { $link; caption => "设置媒体说明。" }
             setters! { $link;
                 parse_mode: ParseMode => "显式设置说明文字格式。",
-                reply_markup: InlineKeyboard => "附加内联键盘。",
                 reply_parameters: ReplyParameters => "指定回复引用。"
+            }
+
+            #[doc = concat!("设置内联键盘、回复键盘、移除键盘或强制回复提示。\n\n官方文档：<", $link, ">。")]
+            pub fn reply_markup(mut self, markup: impl Into<ReplyMarkup>) -> Self {
+                self.reply_markup = Some(markup.into());
+                self
             }
         }
 
