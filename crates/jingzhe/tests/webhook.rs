@@ -1,5 +1,9 @@
 //! 验证 Webhook 认证、响应时机、请求体上限、并发和退出。
+#![cfg(any(feature = "reqwest", feature = "ureq"))]
 #![cfg(feature = "webhook")]
+
+#[path = "support/backend.rs"]
+mod support;
 
 use std::{
     future::pending,
@@ -44,7 +48,7 @@ fn request(secret: Option<&str>, body: String) -> anyhow::Result<Request<Body>> 
 async fn secret_is_required_and_duplicate_events_are_not_claimed_exactly_once() -> anyhow::Result<()>
 {
     let count = Arc::new(AtomicUsize::new(0));
-    let bot = Bot::new("123456:WEBHOOK_AUTH")?
+    let bot = Bot::with_backend("123456:WEBHOOK_AUTH", support::backend())?
         .state(count.clone())
         .on_message(|context: Context<Arc<AtomicUsize>>| async move {
             context.state().fetch_add(1, Ordering::SeqCst);
@@ -81,7 +85,8 @@ async fn secret_is_required_and_duplicate_events_are_not_claimed_exactly_once() 
 
 #[tokio::test]
 async fn body_size_and_invalid_json_are_rejected() -> anyhow::Result<()> {
-    let router = Bot::new("123456:WEBHOOK_BODY")?.webhook_router(&config().max_body_bytes(64))?;
+    let router = Bot::with_backend("123456:WEBHOOK_BODY", support::backend())?
+        .webhook_router(&config().max_body_bytes(64))?;
 
     let response = router
         .clone()
@@ -99,7 +104,7 @@ async fn body_size_and_invalid_json_are_rejected() -> anyhow::Result<()> {
 #[tokio::test]
 async fn handler_failure_is_observed_and_returns_500() -> anyhow::Result<()> {
     let observed = Arc::new(AtomicUsize::new(0));
-    let bot = Bot::new("123456:WEBHOOK_FAILURE")?
+    let bot = Bot::with_backend("123456:WEBHOOK_FAILURE", support::backend())?
         .state(observed.clone())
         .on_message(|_: Context<Arc<AtomicUsize>>| async {
             anyhow::bail!("business unavailable");
@@ -131,7 +136,7 @@ struct Gate {
 async fn success_waits_for_completion_and_overload_returns_503() -> anyhow::Result<()> {
     let entered = Arc::new(Notify::new());
     let release = Arc::new(Notify::new());
-    let bot = Bot::new("123456:WEBHOOK_CONCURRENCY")?
+    let bot = Bot::with_backend("123456:WEBHOOK_CONCURRENCY", support::backend())?
         .state(Gate {
             entered: entered.clone(),
             release: release.clone(),
@@ -172,7 +177,7 @@ async fn success_waits_for_completion_and_overload_returns_503() -> anyhow::Resu
 #[tokio::test]
 async fn polling_and_webhook_are_exclusive_and_released_when_router_is_dropped()
 -> anyhow::Result<()> {
-    let bot = Bot::new("123456:WEBHOOK_MODE")?;
+    let bot = Bot::with_backend("123456:WEBHOOK_MODE", support::backend())?;
     let router = bot.webhook_router(&config())?;
 
     assert!(matches!(
@@ -189,7 +194,7 @@ async fn polling_and_webhook_are_exclusive_and_released_when_router_is_dropped()
 #[tokio::test]
 async fn invalid_configuration_is_reported_without_panicking_or_exposing_secrets()
 -> anyhow::Result<()> {
-    let bot = Bot::new("123456:WEBHOOK_INVALID")?;
+    let bot = Bot::with_backend("123456:WEBHOOK_INVALID", support::backend())?;
     for config in [
         WebhookConfig::new("http://example.com/telegram").secret_token(SECRET),
         WebhookConfig::new("https://example.com/telegram"),
@@ -234,7 +239,7 @@ async fn managed_server_sets_webhook_without_dropping_updates_and_drains_request
     let entered = Arc::new(Notify::new());
     let release = Arc::new(Notify::new());
     let shutdown = Arc::new(Notify::new());
-    let bot = Bot::with_api_url(token, &telegram.uri())?
+    let bot = Bot::with_api_url_and_backend(token, &telegram.uri(), support::backend())?
         .state(Gate {
             entered: entered.clone(),
             release: release.clone(),
@@ -284,7 +289,11 @@ async fn managed_server_sets_webhook_without_dropping_updates_and_drains_request
 #[tokio::test]
 async fn an_already_ready_shutdown_does_not_publish_webhook() -> anyhow::Result<()> {
     let telegram = MockServer::start().await;
-    let bot = Bot::with_api_url("123456:WEBHOOK_ALREADY_STOPPED", &telegram.uri())?;
+    let bot = Bot::with_api_url_and_backend(
+        "123456:WEBHOOK_ALREADY_STOPPED",
+        &telegram.uri(),
+        support::backend(),
+    )?;
 
     bot.run_webhook_until(config().listen("127.0.0.1:0"), async {})
         .await?;

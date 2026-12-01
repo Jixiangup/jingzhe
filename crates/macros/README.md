@@ -1,6 +1,6 @@
 # jingzhe-macros
 
-惊蛰的过程宏 crate，入口为 `src/macros.rs`，从主库 `jingzhe` 重新导出，用户无需分别注册第二套应用入口。
+惊蛰 0.1.0 的过程宏 crate，提供命令属性宏和回调数据派生宏。宏从主库 `jingzhe` 重新导出，应用通常只需添加 `jingzhe = "0.1.0"`，无需直接依赖本 crate。
 
 Telegram Bot API 官方文档：[https://core.telegram.org/bots/api](https://core.telegram.org/bots/api)。
 
@@ -32,4 +32,4 @@ Telegram Bot API 官方文档：[https://core.telegram.org/bots/api](https://cor
 cargo test -p jingzhe --test macros --all-features
 ```
 
-本 crate 使用 [MIT 许可证](../../LICENSE)。
+本 crate 使用 [MIT 许可证](LICENSE)。

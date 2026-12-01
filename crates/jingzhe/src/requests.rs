@@ -69,7 +69,7 @@ pub(crate) fn validate_file(file: &InputFile) -> Result<()> {
             message: "媒体 file_id 不能为空，请提供可复用文件标识符或本地文件",
         }),
         InputFile::Url(value) => {
-            let url = reqwest::Url::parse(value).map_err(|_| Error::InvalidParameter {
+            let url = url::Url::parse(value).map_err(|_| Error::InvalidParameter {
                 message: "远程媒体地址无效，请使用完整 HTTP/HTTPS URL",
             })?;
             if !matches!(url.scheme(), "http" | "https") || url.host_str().is_none() {

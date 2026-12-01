@@ -1,5 +1,13 @@
 //! 验证根入口的线协议、嵌套附件和类型化事件。
 
+#![cfg_attr(
+    not(any(feature = "reqwest", feature = "ureq")),
+    allow(dead_code, unused_imports)
+)]
+
+#[path = "support/backend.rs"]
+mod support;
+
 use std::{
     io,
     pin::Pin,
@@ -62,6 +70,7 @@ fn recursive_rich_text_and_all_input_union_variants_keep_wire_discriminators() -
     Ok(())
 }
 
+#[cfg(any(feature = "reqwest", feature = "ureq"))]
 #[tokio::test]
 async fn albums_use_distinct_references_for_media_thumbnails_and_covers() -> anyhow::Result<()> {
     let server = MockServer::start().await;
@@ -82,7 +91,7 @@ async fn albums_use_distinct_references_for_media_thumbnails_and_covers() -> any
         .expect(1)
         .mount(&server)
         .await;
-    let bot = Bot::with_api_url(TOKEN, &server.uri())?;
+    let bot = Bot::with_api_url_and_backend(TOKEN, &server.uri(), support::backend())?;
     let media = vec![
         InputMediaPhoto::new(InputFile::bytes("photo.jpg", b"photo".to_vec())).into(),
         InputMediaVideo::new(InputFile::bytes("video.mp4", b"video".to_vec()))
@@ -96,6 +105,7 @@ async fn albums_use_distinct_references_for_media_thumbnails_and_covers() -> any
     Ok(())
 }
 
+#[cfg(any(feature = "reqwest", feature = "ureq"))]
 #[tokio::test]
 async fn rich_messages_upload_nested_media_and_webhooks_upload_certificates() -> anyhow::Result<()>
 {
@@ -112,7 +122,7 @@ async fn rich_messages_upload_nested_media_and_webhooks_upload_certificates() ->
         .expect(1)
         .mount(&server)
         .await;
-    let bot = Bot::with_api_url(TOKEN, &server.uri())?;
+    let bot = Bot::with_api_url_and_backend(TOKEN, &server.uri(), support::backend())?;
     let animation = InputMediaAnimation::new(InputFile::bytes("animation.mp4", vec![1, 2]))
         .thumbnail(InputFile::bytes("thumb.jpg", vec![3, 4]));
     let rich = InputRichMessage::new().blocks(vec![InputRichBlockAnimation::new(animation).into()]);
@@ -130,6 +140,7 @@ async fn rich_messages_upload_nested_media_and_webhooks_upload_certificates() ->
     Ok(())
 }
 
+#[cfg(any(feature = "reqwest", feature = "ureq"))]
 #[tokio::test]
 async fn inline_mode_payments_and_settings_use_complete_parameters() -> anyhow::Result<()> {
     let server = MockServer::start().await;
@@ -149,7 +160,7 @@ async fn inline_mode_payments_and_settings_use_complete_parameters() -> anyhow::
         .expect(1)
         .mount(&server)
         .await;
-    let bot = Bot::with_api_url(TOKEN, &server.uri())?;
+    let bot = Bot::with_api_url_and_backend(TOKEN, &server.uri(), support::backend())?;
     let result = InlineQueryResultArticle::new("1", "title", InputTextMessageContent::new("reply"));
     bot.request(
         AnswerInlineQuery::new("query", vec![result.into()])
@@ -181,10 +192,11 @@ async fn inline_mode_payments_and_settings_use_complete_parameters() -> anyhow::
     Ok(())
 }
 
+#[cfg(any(feature = "reqwest", feature = "ureq"))]
 #[tokio::test]
 async fn complete_updates_reach_typed_handlers_and_keep_unknown_fields() -> anyhow::Result<()> {
     let calls = Arc::new(AtomicUsize::new(0));
-    let bot = Bot::new(TOKEN)?.on_event("inline_query", {
+    let bot = Bot::with_backend(TOKEN, support::backend())?.on_event("inline_query", {
         let calls = calls.clone();
         move |context: Context, query: InlineQuery| {
             let calls = calls.clone();
@@ -205,9 +217,10 @@ async fn complete_updates_reach_typed_handlers_and_keep_unknown_fields() -> anyh
     bot.process_update(update).await?;
     assert_eq!(calls.load(Ordering::SeqCst), 1);
 
-    let bot = Bot::new(TOKEN)?.on_event("inline_query", |_: Context, _: Poll| async {
-        Ok::<_, anyhow::Error>(())
-    });
+    let bot = Bot::with_backend(TOKEN, support::backend())?
+        .on_event("inline_query", |_: Context, _: Poll| async {
+            Ok::<_, anyhow::Error>(())
+        });
     let update: Update = serde_json::from_value(
         json!({"update_id":10,"inline_query":{"id":"query","from":{"id":1,"is_bot":false,"first_name":"test"},"query":"search","offset":""}}),
     )?;
@@ -234,10 +247,12 @@ impl Request for InvalidAttachment {
     }
 }
 
+#[cfg(any(feature = "reqwest", feature = "ureq"))]
 #[tokio::test]
 async fn file_limits_apply_before_network_to_nested_photos_and_thumbnails() -> anyhow::Result<()> {
     let server = MockServer::start().await;
-    let bot = Bot::with_api_url(TOKEN, &server.uri())?.file_limits(64, 64)?;
+    let bot = Bot::with_api_url_and_backend(TOKEN, &server.uri(), support::backend())?
+        .file_limits(64, 64)?;
     let invalid = InvalidAttachment {
         media: InputFile::bytes("file.jpg", vec![1]),
     };
@@ -271,7 +286,11 @@ async fn file_limits_apply_before_network_to_nested_photos_and_thumbnails() -> a
             .ok_or_else(|| anyhow::anyhow!("request log missing"))?
             .is_empty()
     );
-    assert!(Bot::new(TOKEN)?.file_limits(0, 1).is_err());
+    assert!(
+        Bot::with_backend(TOKEN, support::backend())?
+            .file_limits(0, 1)
+            .is_err()
+    );
     Ok(())
 }
 
@@ -293,6 +312,7 @@ impl AsyncWrite for BrokenWriter {
     }
 }
 
+#[cfg(any(feature = "reqwest", feature = "ureq"))]
 #[tokio::test]
 async fn streaming_download_uses_complete_file_metadata_and_propagates_destination_errors()
 -> anyhow::Result<()> {
@@ -302,7 +322,7 @@ async fn streaming_download_uses_complete_file_metadata_and_propagates_destinati
         .expect(2)
         .mount(&server)
         .await;
-    let bot = Bot::with_api_url(TOKEN, &server.uri())?;
+    let bot = Bot::with_api_url_and_backend(TOKEN, &server.uri(), support::backend())?;
     let file = File::new("id", "unique")
         .file_path("documents/file.txt")
         .file_size(7);
@@ -381,10 +401,11 @@ fn inline_button_actions_use_the_shared_keyboard_model() -> anyhow::Result<()> {
     Ok(())
 }
 
+#[cfg(any(feature = "reqwest", feature = "ureq"))]
 #[tokio::test]
 async fn rich_content_and_invalid_albums_fail_before_sending() -> anyhow::Result<()> {
     let server = MockServer::start().await;
-    let bot = Bot::with_api_url(TOKEN, &server.uri())?;
+    let bot = Bot::with_api_url_and_backend(TOKEN, &server.uri(), support::backend())?;
     let rich = InputRichMessage::new().html("<p>old</p>").markdown("new");
     assert_eq!(serde_json::to_value(&rich)?, json!({"markdown":"new"}));
 

@@ -1,5 +1,13 @@
 //! 验证回复键盘、按钮互斥、客户端回复提示及 JSON/multipart 请求。
 
+#![cfg_attr(
+    not(any(feature = "reqwest", feature = "ureq")),
+    allow(dead_code, unused_imports)
+)]
+
+#[path = "support/backend.rs"]
+mod support;
+
 use jingzhe::{
     Bot, ChatAdministratorRights, EditMessageText, Error, ForceReply, InlineButton, InlineKeyboard,
     InputFile, KeyboardButton, KeyboardButtonPollType, KeyboardButtonRequestChat,
@@ -224,10 +232,11 @@ fn placeholder_boundaries_count_unicode_characters_not_utf8_bytes() -> anyhow::R
     Ok(())
 }
 
+#[cfg(any(feature = "reqwest", feature = "ureq"))]
 #[tokio::test]
 async fn all_markup_variants_are_sent_by_message_and_media_requests() -> anyhow::Result<()> {
     let server = MockServer::start().await;
-    let bot = Bot::with_api_url(TOKEN, &server.uri())?;
+    let bot = Bot::with_api_url_and_backend(TOKEN, &server.uri(), support::backend())?;
     let markups: Vec<ReplyMarkup> = vec![
         ReplyKeyboardMarkup::new().row(["menu"]).into(),
         ReplyKeyboardRemove::new().into(),
@@ -288,6 +297,7 @@ async fn all_markup_variants_are_sent_by_message_and_media_requests() -> anyhow:
     Ok(())
 }
 
+#[cfg(any(feature = "reqwest", feature = "ureq"))]
 #[tokio::test]
 async fn multipart_media_carries_the_reply_markup_as_json() -> anyhow::Result<()> {
     let server = MockServer::start().await;
@@ -302,7 +312,7 @@ async fn multipart_media_carries_the_reply_markup_as_json() -> anyhow::Result<()
         .mount(&server)
         .await;
 
-    let bot = Bot::with_api_url(TOKEN, &server.uri())?;
+    let bot = Bot::with_api_url_and_backend(TOKEN, &server.uri(), support::backend())?;
     bot.request(
         SendDocument::new(42, InputFile::bytes("note.txt", b"content".to_vec())).reply_markup(
             ReplyKeyboardMarkup::new()
@@ -316,10 +326,11 @@ async fn multipart_media_carries_the_reply_markup_as_json() -> anyhow::Result<()
     Ok(())
 }
 
+#[cfg(any(feature = "reqwest", feature = "ureq"))]
 #[tokio::test]
 async fn invalid_keyboards_are_returned_as_errors_before_network_io() -> anyhow::Result<()> {
     let server = MockServer::start().await;
-    let bot = Bot::with_api_url(TOKEN, &server.uri())?;
+    let bot = Bot::with_api_url_and_backend(TOKEN, &server.uri(), support::backend())?;
     assert!(serde_json::from_value::<ChatAdministratorRights>(json!(true)).is_err());
     let invalid: Vec<ReplyMarkup> = vec![
         ReplyKeyboardMarkup::new().into(),

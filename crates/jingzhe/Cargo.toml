@@ -3,8 +3,15 @@ name = "jingzhe"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+documentation = "https://docs.rs/jingzhe"
 description = "惊蛰：声明式、异步、类型安全的 Rust Telegram Bot API 库"
 readme = "README.md"
+keywords = ["telegram", "bot", "async", "bot-api"]
+categories = ["api-bindings", "asynchronous"]
+
+[package.metadata.docs.rs]
+all-features = true
 
 [lib]
 name = "jingzhe"
@@ -13,7 +20,8 @@ path = "src/jingzhe.rs"
 [dependencies]
 axum = { workspace = true, optional = true }
 jingzhe-macros.workspace = true
-reqwest.workspace = true
+jingzhe-http.workspace = true
+url.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
@@ -22,10 +30,15 @@ tokio.workspace = true
 tracing.workspace = true
 
 [features]
-default = []
+default = ["reqwest", "rustls-tls"]
+reqwest = ["jingzhe-http/reqwest"]
+ureq = ["jingzhe-http/ureq"]
+rustls-tls = ["jingzhe-http/rustls-tls"]
+native-tls = ["jingzhe-http/native-tls"]
 webhook = ["dep:axum", "dep:subtle"]
 
 [dev-dependencies]
+reqwest.workspace = true
 anyhow.workspace = true
 dotenvy.workspace = true
 tempfile.workspace = true

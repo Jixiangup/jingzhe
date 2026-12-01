@@ -481,7 +481,7 @@ impl Request for SetChatMenuButton {
         if let Some(button) = &self.menu_button
             && let MenuButton::WebApp { web_app, .. } = button.as_ref()
         {
-            let url = reqwest::Url::parse(&web_app.url).map_err(|_| Error::InvalidParameter {
+            let url = url::Url::parse(&web_app.url).map_err(|_| Error::InvalidParameter {
                 message: "Mini App 菜单 URL 无效，请提供完整 HTTPS 地址",
             })?;
             if url.scheme() != "https" || url.host_str().is_none() {

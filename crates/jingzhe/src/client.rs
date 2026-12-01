@@ -1,15 +1,12 @@
 use std::{
     collections::HashSet,
-    error::Error as StandardError,
     fmt,
     time::{Duration, Instant},
 };
 
-use reqwest::{
-    Client, NoProxy, Proxy, RequestBuilder, Url,
-    multipart::{Form, Part},
-    redirect::Policy,
-    retry,
+use jingzhe_http::{
+    Body, Client, Error as HttpError, HttpBackend, Method, Part, ProxyMode, Request as HttpRequest,
+    Url,
 };
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::Value;
@@ -39,13 +36,6 @@ pub struct ApiClient {
     download_limit: usize,
 }
 
-#[derive(Clone)]
-enum ProxyMode {
-    Environment,
-    Disabled,
-    Explicit { url: String, bypass: Option<String> },
-}
-
 impl ApiClient {
     /// 使用官方 `https://api.telegram.org` 服务创建客户端，不联网验证 Token。
     ///
@@ -56,6 +46,7 @@ impl ApiClient {
     ///
     /// Token 不符合“数字 ID:非空字母、数字、下划线或连字符密钥”的结构时
     /// 返回 [`Error::InvalidParameter`]；HTTP 客户端创建失败时返回 [`Error::Network`]。
+    /// 未启用 HTTP 后端或同时启用两个后端时返回配置错误，请通过 [`Self::with_backend`] 显式选择。
     /// 结构校验不代表 Token 在 Telegram 上有效，应显式调用 `getMe` 验证。
     ///
     /// 官方文档：<https://core.telegram.org/bots/api#authorizing-your-bot>。
@@ -72,10 +63,36 @@ impl ApiClient {
     /// # 错误
     ///
     /// Token、地址、协议不合法，或地址包含用户凭据、查询参数、片段时，
-    /// 返回 [`Error::InvalidParameter`]。客户端构建失败时返回 [`Error::Network`]。
+    /// 返回 [`Error::InvalidParameter`]；后端缺失或存在歧义时也返回该错误。
+    /// 客户端构建失败时返回 [`Error::Network`]。
     ///
     /// 官方文档：<https://core.telegram.org/bots/api#using-a-local-bot-api-server>。
     pub fn with_api_url(token: impl Into<String>, api_url: &str) -> Result<Self> {
+        Self::with_api_url_and_backend(
+            token,
+            api_url,
+            HttpBackend::automatic().map_err(transport_error)?,
+        )
+    }
+
+    /// 使用官方 Telegram 服务和显式指定的 HTTP 后端创建客户端，不联网。
+    ///
+    /// # 错误
+    /// Token 无效、后端未启用或客户端配置失败时返回错误。
+    pub fn with_backend(token: impl Into<String>, backend: HttpBackend) -> Result<Self> {
+        Self::with_api_url_and_backend(token, "https://api.telegram.org", backend)
+    }
+
+    /// 使用自定义 API 根地址和显式指定的 HTTP 后端，不联网。
+    /// 官方文档：<https://core.telegram.org/bots/api#using-a-local-bot-api-server>。
+    ///
+    /// # 错误
+    /// Token、根地址、后端或客户端配置无效时返回错误。
+    pub fn with_api_url_and_backend(
+        token: impl Into<String>,
+        api_url: &str,
+        backend: HttpBackend,
+    ) -> Result<Self> {
         let token = token.into();
         let valid_token = token.split_once(':').is_some_and(|(identifier, secret)| {
             !identifier.is_empty()
@@ -108,7 +125,7 @@ impl ApiClient {
         }
 
         let proxy = ProxyMode::Environment;
-        let client = build_client(&proxy, &token)?;
+        let client = Client::with_backend(backend).map_err(transport_error)?;
 
         debug!("Bot API 客户端已创建，尚未发送请求");
 
@@ -123,8 +140,13 @@ impl ApiClient {
         })
     }
 
+    /// 当前客户端使用的 HTTP 后端。
+    pub fn backend(&self) -> HttpBackend {
+        self.client.backend()
+    }
+
     /// 显式指定 HTTP/HTTPS 代理，支持 URL 中的认证信息，不将其写入日志。
-    /// 默认不调用此方法时，reqwest 自动读取 HTTPS_PROXY、HTTP_PROXY、ALL_PROXY、NO_PROXY 及其小写形式。
+    /// 默认不调用此方法时，所选后端自动读取 HTTPS_PROXY、HTTP_PROXY、ALL_PROXY、NO_PROXY 及其小写形式。
     ///
     /// # 错误
     /// 代理地址或客户端配置无效时返回不含原始地址的错误。
@@ -133,7 +155,10 @@ impl ApiClient {
             url: url.into(),
             bypass: None,
         };
-        self.client = build_client(&self.proxy, &self.token)?;
+        self.client = self
+            .client
+            .with_proxy(&self.proxy)
+            .map_err(|error| self.transport_error(error))?;
         Ok(self)
     }
 
@@ -150,7 +175,10 @@ impl ApiClient {
             url: url.into(),
             bypass: Some(bypass.into()),
         };
-        self.client = build_client(&self.proxy, &self.token)?;
+        self.client = self
+            .client
+            .with_proxy(&self.proxy)
+            .map_err(|error| self.transport_error(error))?;
         Ok(self)
     }
 
@@ -160,7 +188,10 @@ impl ApiClient {
     /// HTTP 客户端构建失败时返回网络错误。
     pub fn no_proxy(mut self) -> Result<Self> {
         self.proxy = ProxyMode::Disabled;
-        self.client = build_client(&self.proxy, &self.token)?;
+        self.client = self
+            .client
+            .with_proxy(&self.proxy)
+            .map_err(|error| self.transport_error(error))?;
         Ok(self)
     }
 
@@ -267,15 +298,15 @@ impl ApiClient {
         &self,
         request: RequestType,
     ) -> Result<RequestType::Response> {
-        let builder = self.prepare_request(&request).await?;
+        let request = self.prepare_request(&request).await?;
 
-        self.read_and_decode::<RequestType::Response>(builder).await
+        self.read_and_decode::<RequestType::Response>(request).await
     }
 
     async fn prepare_request<RequestType: Request>(
         &self,
         request: &RequestType,
-    ) -> Result<RequestBuilder> {
+    ) -> Result<HttpRequest> {
         request.validate()?;
 
         let method_name = RequestType::METHOD.as_str();
@@ -306,7 +337,6 @@ impl ApiClient {
                 message: "请求的超时时间超出系统时钟范围",
             });
         }
-        let builder = self.client.post(url).timeout(timeout);
 
         let attachments = request.attachments();
         if attachments.is_empty() {
@@ -317,14 +347,22 @@ impl ApiClient {
                 request_bytes = bytes.len(),
                 "请求编码完成，准备发送 POST JSON"
             );
-            Ok(builder
-                .header("content-type", "application/json")
-                .body(bytes))
+            Ok(HttpRequest {
+                method: Method::POST,
+                url,
+                body: Body::json(bytes),
+                timeout,
+            })
         } else {
             let form = self
                 .prepare_multipart(method_name, request_body, attachments)
                 .await?;
-            Ok(builder.multipart(form))
+            Ok(HttpRequest {
+                method: Method::POST,
+                url,
+                body: form,
+                timeout,
+            })
         }
     }
 
@@ -333,14 +371,16 @@ impl ApiClient {
         method: &str,
         mut body: Value,
         attachments: Vec<Attachment<'_>>,
-    ) -> Result<Form> {
-        let mut form = Form::new();
+    ) -> Result<Body> {
+        let mut parts = Vec::new();
         let mut pointers = HashSet::new();
 
         for (index, attachment) in attachments.into_iter().enumerate() {
             let (name, limit) =
                 self.bind_attachment(method, &mut body, &attachment, index, &mut pointers)?;
-            form = form.part(name, self.upload_part(attachment.file, limit).await?);
+            let mut part = self.upload_part(attachment.file, limit).await?;
+            part.name = name;
+            parts.push(part);
         }
 
         let object = body.as_object().ok_or_else(|| Error::Encode {
@@ -354,14 +394,18 @@ impl ApiClient {
                 Value::String(text) => text.clone(),
                 other => other.to_string(),
             };
-            form = form.text(name.clone(), text);
+            parts.push(Part {
+                name: name.clone(),
+                filename: None,
+                bytes: text.into_bytes(),
+            });
         }
 
         trace!(
             file_count = pointers.len(),
             "多文件请求编码完成，准备发送 multipart"
         );
-        Ok(form)
+        Body::multipart(parts).map_err(transport_error)
     }
 
     fn bind_attachment(
@@ -423,15 +467,16 @@ impl ApiClient {
 
     async fn read_and_decode<ResponseType: DeserializeOwned>(
         &self,
-        builder: RequestBuilder,
+        request: HttpRequest,
     ) -> Result<ResponseType> {
-        let mut response = builder
-            .send()
+        let mut response = self
+            .client
+            .execute(request)
             .await
-            .map_err(|error| network_error(error, &self.token))?;
+            .map_err(|error| self.transport_error(error))?;
 
         let status = response.status();
-        debug!(http_status = status.as_u16(), "收到 Telegram HTTP 响应头");
+        debug!(http_status = status, "收到 Telegram HTTP 响应头");
 
         if response
             .content_length()
@@ -447,7 +492,7 @@ impl ApiClient {
         while let Some(chunk) = response
             .chunk()
             .await
-            .map_err(|error| network_error(error, &self.token))?
+            .map_err(|error| self.transport_error(error))?
         {
             if chunk.len() > MAX_RESPONSE_BYTES - body.len() {
                 return Err(Error::ResponseTooLarge {
@@ -464,14 +509,12 @@ impl ApiClient {
         );
 
         let envelope: Envelope = serde_json::from_slice(&body).map_err(|error| {
-            if status.is_success() {
+            if (200..300).contains(&status) {
                 Error::Decode {
                     message: redact(error.to_string(), &self.token),
                 }
             } else {
-                Error::Http {
-                    status: status.as_u16(),
-                }
+                Error::Http { status }
             }
         })?;
 
@@ -491,10 +534,8 @@ impl ApiClient {
             .into());
         }
 
-        if !status.is_success() {
-            return Err(Error::Http {
-                status: status.as_u16(),
-            });
+        if !(200..300).contains(&status) {
+            return Err(Error::Http { status });
         }
 
         let result = envelope.result.ok_or(Error::InvalidResponse {
@@ -571,14 +612,17 @@ impl ApiClient {
 
         let mut response = self
             .client
-            .get(url)
-            .timeout(self.request_timeout)
-            .send()
+            .execute(HttpRequest {
+                method: Method::GET,
+                url,
+                body: Body::default(),
+                timeout: self.request_timeout,
+            })
             .await
-            .map_err(|error| network_error(error, &self.token))?;
-        if !response.status().is_success() {
+            .map_err(|error| self.transport_error(error))?;
+        if !(200..300).contains(&response.status()) {
             return Err(Error::Http {
-                status: response.status().as_u16(),
+                status: response.status(),
             });
         }
         if response
@@ -594,7 +638,7 @@ impl ApiClient {
         while let Some(chunk) = response
             .chunk()
             .await
-            .map_err(|error| network_error(error, &self.token))?
+            .map_err(|error| self.transport_error(error))?
         {
             if chunk.len() > self.download_limit - written {
                 return Err(Error::ResponseTooLarge {
@@ -669,7 +713,20 @@ impl ApiClient {
             file_bytes = data.len(),
             "文件已完成有界读取，准备 multipart 上传"
         );
-        Ok(Part::bytes(data).file_name(filename))
+        Ok(Part {
+            name: String::new(),
+            filename: Some(filename),
+            bytes: data,
+        })
+    }
+
+    fn transport_error(&self, error: HttpError) -> Error {
+        match transport_error(error) {
+            Error::Network { message } => Error::Network {
+                message: self.redact(message),
+            },
+            other => other,
+        }
     }
 
     pub(crate) fn redact(&self, message: String) -> String {
@@ -679,57 +736,6 @@ impl ApiClient {
     pub(crate) fn token_key(&self) -> &str {
         &self.token
     }
-}
-
-fn build_client(proxy: &ProxyMode, token: &str) -> Result<Client> {
-    let mut builder = Client::builder()
-        .connect_timeout(Duration::from_secs(10))
-        .redirect(Policy::none())
-        .retry(retry::never());
-
-    match proxy {
-        ProxyMode::Environment => {
-            debug!(
-                proxy_mode = "environment",
-                "HTTP 客户端将自动检测标准代理环境变量与 NO_PROXY"
-            );
-        }
-        ProxyMode::Disabled => {
-            builder = builder.no_proxy();
-            debug!(proxy_mode = "disabled", "HTTP 客户端已禁用代理");
-        }
-        ProxyMode::Explicit { url: value, bypass } => {
-            let url = Url::parse(value).map_err(|_| Error::InvalidParameter {
-                message: "代理 URL 无效，请使用 http://主机:端口 或 https://主机:端口",
-            })?;
-            if !matches!(url.scheme(), "http" | "https")
-                || url.host_str().is_none()
-                || url.query().is_some()
-                || url.fragment().is_some()
-            {
-                return Err(Error::InvalidParameter {
-                    message: "仅支持有效的 HTTP/HTTPS 代理地址，请检查代理协议、主机和端口",
-                });
-            }
-            let proxy = Proxy::all(value)
-                .map_err(|_| Error::InvalidParameter {
-                    message: "无法构建 HTTP 代理，请检查地址与认证配置",
-                })?
-                .no_proxy(match bypass {
-                    Some(value) => NoProxy::from_string(value),
-                    None => NoProxy::from_env(),
-                });
-            builder = builder.proxy(proxy);
-            debug!(
-                proxy_mode = "explicit",
-                proxy_scheme = url.scheme(),
-                custom_bypass = bypass.is_some(),
-                "HTTP 客户端已设置显式代理，地址与认证信息不写入日志"
-            );
-        }
-    }
-
-    builder.build().map_err(|error| network_error(error, token))
 }
 
 impl fmt::Debug for ApiClient {
@@ -755,23 +761,12 @@ fn redact(message: String, token: &str) -> String {
     message.replace(token, "[REDACTED]")
 }
 
-fn network_error(error: reqwest::Error, token: &str) -> Error {
-    if error.is_timeout() {
-        Error::Timeout
-    } else {
-        // reqwest 默认错误含有带 Token 的 URL，必须在保存诊断信息前移除。
-        let error = error.without_url();
-        let mut message = error.to_string();
-        let mut source = error.source();
-
-        while let Some(cause) = source {
-            message.push_str(": ");
-            message.push_str(&cause.to_string());
-            source = cause.source();
-        }
-
-        Error::Network {
-            message: redact(message, token),
-        }
+fn transport_error(error: HttpError) -> Error {
+    match error {
+        HttpError::Configuration { message } => Error::InvalidParameter { message },
+        HttpError::Timeout => Error::Timeout,
+        other => Error::Network {
+            message: other.to_string(),
+        },
     }
 }

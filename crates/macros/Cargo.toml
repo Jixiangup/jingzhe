@@ -3,8 +3,12 @@ name = "jingzhe-macros"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+documentation = "https://docs.rs/jingzhe-macros"
 description = "惊蛰 Telegram Bot API 库的过程宏"
 readme = "README.md"
+keywords = ["telegram", "bot", "macros"]
+categories = ["development-tools::procedural-macro-helpers"]
 
 [lib]
 name = "jingzhe_macros"

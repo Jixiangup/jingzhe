@@ -1,0 +1,43 @@
+[package]
+name = "jingzhe-http"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "惊蛰的异步 HTTP 传输层，支持 reqwest 和 ureq 后端"
+documentation = "https://docs.rs/jingzhe-http"
+readme = "README.md"
+keywords = ["http", "async", "reqwest", "ureq"]
+categories = ["web-programming::http-client", "asynchronous"]
+
+[package.metadata.docs.rs]
+all-features = true
+
+[lib]
+name = "jingzhe_http"
+path = "src/http.rs"
+
+[features]
+default = ["reqwest", "rustls-tls"]
+reqwest = ["dep:reqwest"]
+ureq = ["dep:ureq"]
+rustls-tls = ["reqwest?/rustls-tls", "ureq?/rustls"]
+native-tls = ["reqwest?/native-tls", "ureq?/native-tls"]
+
+[dependencies]
+getrandom.workspace = true
+http.workspace = true
+reqwest = { workspace = true, optional = true }
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+ureq = { workspace = true, optional = true }
+url.workspace = true
+
+[dev-dependencies]
+anyhow.workspace = true
+wiremock.workspace = true
+tracing-subscriber.workspace = true
+
+[lints]
+workspace = true

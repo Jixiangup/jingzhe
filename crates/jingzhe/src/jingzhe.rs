@@ -26,6 +26,7 @@ pub use client::ApiClient;
 pub use context::Context;
 pub use error::{ApiError, Error, Result};
 pub use files::{Attachment, DownloadFile, InputFile};
+pub use jingzhe_http::HttpBackend;
 pub use jingzhe_macros::{CallbackData, command};
 pub use keyboard::{
     ForceReply, InlineButton, InlineKeyboard, KeyboardButton, KeyboardButtonPollType,

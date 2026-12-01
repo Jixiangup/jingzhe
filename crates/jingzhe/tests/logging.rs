@@ -1,5 +1,13 @@
 //! 独立测试进程中的 tracing 日志与凭据脱敏验证。
 
+#![cfg(any(feature = "reqwest", feature = "ureq"))]
+
+#[path = "support/backend.rs"]
+mod support;
+
+#[path = "support/proxy.rs"]
+mod proxy_support;
+
 use std::{
     error::Error as StandardError,
     io::{self, Write},
@@ -57,12 +65,13 @@ async fn logs_include_request_context_and_redact_secrets() -> TestResult {
         .mount(&server)
         .await;
 
-    let bot = Bot::with_api_url(TOKEN, &server.uri())?;
+    let bot = Bot::with_api_url_and_backend(TOKEN, &server.uri(), support::backend())?;
     let error = bot.request(GetMe::new()).await.err().ok_or("错误被忽略")?;
 
     assert!(!format!("{error:?} {error}").contains(TOKEN));
 
     let proxy = MockServer::start().await;
+    let proxy_connection = proxy_support::ProxyAdapter::start(&proxy).await?;
     Mock::given(path("/bot123456:TEST_TOKEN/getMe"))
         .respond_with(
             ResponseTemplate::new(401).set_body_json(
@@ -72,11 +81,12 @@ async fn logs_include_request_context_and_redact_secrets() -> TestResult {
         .expect(1)
         .mount(&proxy)
         .await;
-    let proxy_url = proxy
+    let proxy_url = proxy_connection
         .uri()
         .replacen("http://", "http://user:proxy-secret@", 1);
-    let proxied = Bot::with_api_url(TOKEN, "http://telegram.invalid")?
-        .proxy_url_with_bypass(proxy_url, "")?;
+    let proxied =
+        Bot::with_api_url_and_backend(TOKEN, "http://telegram.invalid", support::backend())?
+            .proxy_url_with_bypass(proxy_url, "")?;
     assert!(proxied.request(GetMe::new()).await.is_err());
 
     let bytes = buffer

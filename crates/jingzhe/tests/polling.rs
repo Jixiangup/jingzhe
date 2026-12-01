@@ -1,5 +1,10 @@
 //! 验证长轮询 offset、失败策略、模式互斥及可取消的等待。
 
+#![cfg(any(feature = "reqwest", feature = "ureq"))]
+
+#[path = "support/backend.rs"]
+mod support;
+
 use std::{future::pending, sync::Arc, time::Duration};
 
 use jingzhe::{Bot, Context, PollingConfig, RunError, Update};
@@ -58,7 +63,7 @@ async fn successful_handlers_advance_offset_and_keep_response_order() -> anyhow:
         .mount(&server)
         .await;
 
-    let bot = Bot::with_api_url(token, &server.uri())?
+    let bot = Bot::with_api_url_and_backend(token, &server.uri(), support::backend())?
         .state(calls.clone())
         .polling_config(PollingConfig::new().timeout(0))
         .on_message(|context: Context<Arc<Mutex<Vec<i64>>>>| async move {
@@ -92,7 +97,7 @@ async fn failed_handler_stops_before_confirming_the_failed_update() -> anyhow::R
         .mount(&server)
         .await;
 
-    let bot = Bot::with_api_url(token, &server.uri())?
+    let bot = Bot::with_api_url_and_backend(token, &server.uri(), support::backend())?
         .polling_config(PollingConfig::new().timeout(0))
         .on_message(|context: Context| async move {
             if context.event().update_id == 2 {
@@ -125,7 +130,7 @@ async fn existing_webhook_is_not_silently_deleted() -> anyhow::Result<()> {
     let server = MockServer::start().await;
     webhook_info(&server, token, "https://example.com/telegram").await;
 
-    let error = Bot::with_api_url(token, &server.uri())?
+    let error = Bot::with_api_url_and_backend(token, &server.uri(), support::backend())?
         .run_polling_until(pending())
         .await
         .err()
@@ -157,7 +162,7 @@ async fn retry_after_wait_is_cancelled_by_shutdown() -> anyhow::Result<()> {
             ResponseTemplate::new(429).set_body_json(json!({"ok": false, "error_code": 429, "description": "Too Many Requests", "parameters": {"retry_after": 3600}}))
         }}).expect(1).mount(&server).await;
 
-    let bot = Bot::with_api_url(token, &server.uri())?;
+    let bot = Bot::with_api_url_and_backend(token, &server.uri(), support::backend())?;
     tokio::time::timeout(
         Duration::from_secs(2),
         bot.run_polling_until(async move {
@@ -193,7 +198,7 @@ async fn the_same_token_cannot_start_two_receivers() -> anyhow::Result<()> {
         .mount(&server)
         .await;
 
-    let first = Bot::with_api_url(token, &server.uri())?;
+    let first = Bot::with_api_url_and_backend(token, &server.uri(), support::backend())?;
     let task = tokio::spawn(first.run_polling_until(async move {
         if receiver.await.is_err() {
             tracing::warn!("测试退出通道已关闭");
@@ -201,7 +206,7 @@ async fn the_same_token_cannot_start_two_receivers() -> anyhow::Result<()> {
     }));
     tokio::time::timeout(Duration::from_secs(2), started.notified()).await?;
 
-    let error = Bot::with_api_url(token, &server.uri())?
+    let error = Bot::with_api_url_and_backend(token, &server.uri(), support::backend())?
         .run_polling_until(pending())
         .await
         .err()
@@ -220,7 +225,11 @@ async fn the_same_token_cannot_start_two_receivers() -> anyhow::Result<()> {
 async fn an_already_ready_shutdown_does_not_send_new_requests_and_releases_the_mode()
 -> anyhow::Result<()> {
     let server = MockServer::start().await;
-    let bot = Bot::with_api_url("123456:POLL_ALREADY_STOPPED", &server.uri())?;
+    let bot = Bot::with_api_url_and_backend(
+        "123456:POLL_ALREADY_STOPPED",
+        &server.uri(),
+        support::backend(),
+    )?;
 
     bot.clone().run_polling_until(async {}).await?;
     bot.run_polling_until(async {}).await?;

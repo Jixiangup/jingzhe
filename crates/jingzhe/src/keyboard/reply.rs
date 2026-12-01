@@ -237,7 +237,7 @@ impl Serialize for KeyboardButton {
                 serde_json::to_value(poll).map_err(SerializerType::Error::custom)?,
             )),
             KeyboardAction::WebApp(app) => {
-                let url = reqwest::Url::parse(&app.url).map_err(|_| {
+                let url = url::Url::parse(&app.url).map_err(|_| {
                     SerializerType::Error::custom("Mini App URL 不是有效地址，请使用完整 HTTPS URL")
                 })?;
                 if url.scheme() != "https" || url.host_str().is_none() {

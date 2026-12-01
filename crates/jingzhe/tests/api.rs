@@ -1,5 +1,13 @@
 //! 验证 JSON、multipart、文件下载、菜单和回调数据的线协议。
 
+#![cfg_attr(
+    not(any(feature = "reqwest", feature = "ureq")),
+    allow(dead_code, unused_imports)
+)]
+
+#[path = "support/backend.rs"]
+mod support;
+
 use jingzhe::{
     AnswerCallbackQuery, Bot, CallbackData, Context, DeleteMessage, EditMessageResult,
     EditMessageText, Error, GetFile, InlineButton, InlineKeyboard, InputFile, MenuButton,
@@ -23,6 +31,7 @@ fn message() -> anyhow::Result<Value> {
         .ok_or_else(|| anyhow::anyhow!("消息 fixture 缺失"))
 }
 
+#[cfg(any(feature = "reqwest", feature = "ureq"))]
 #[tokio::test]
 async fn send_edit_delete_and_callback_requests_use_the_official_fields() -> anyhow::Result<()> {
     let server = MockServer::start().await;
@@ -64,7 +73,7 @@ async fn send_edit_delete_and_callback_requests_use_the_official_fields() -> any
             .await;
     }
 
-    let bot = Bot::with_api_url(TOKEN, &server.uri())?;
+    let bot = Bot::with_api_url_and_backend(TOKEN, &server.uri(), support::backend())?;
     assert_eq!(
         bot.request(SendMessage::new(42, "<b>hello</b>").parse_mode(ParseMode::Html))
             .await?
@@ -94,6 +103,7 @@ async fn send_edit_delete_and_callback_requests_use_the_official_fields() -> any
     Ok(())
 }
 
+#[cfg(any(feature = "reqwest", feature = "ureq"))]
 #[tokio::test]
 async fn memory_upload_contains_file_bytes_and_json_parameters() -> anyhow::Result<()> {
     let server = MockServer::start().await;
@@ -110,7 +120,7 @@ async fn memory_upload_contains_file_bytes_and_json_parameters() -> anyhow::Resu
         .mount(&server)
         .await;
 
-    let bot = Bot::with_api_url(TOKEN, &server.uri())?;
+    let bot = Bot::with_api_url_and_backend(TOKEN, &server.uri(), support::backend())?;
     bot.request(
         SendDocument::new(
             42,
@@ -136,6 +146,7 @@ async fn memory_upload_contains_file_bytes_and_json_parameters() -> anyhow::Resu
     Ok(())
 }
 
+#[cfg(any(feature = "reqwest", feature = "ureq"))]
 #[tokio::test]
 async fn path_upload_is_deferred_and_missing_files_are_reported_before_network_send()
 -> anyhow::Result<()> {
@@ -154,7 +165,7 @@ async fn path_upload_is_deferred_and_missing_files_are_reported_before_network_s
         .mount(&server)
         .await;
 
-    let bot = Bot::with_api_url(TOKEN, &server.uri())?;
+    let bot = Bot::with_api_url_and_backend(TOKEN, &server.uri(), support::backend())?;
     bot.request(request).await?;
     std::fs::remove_file(&filename)?;
     assert!(matches!(
@@ -170,6 +181,7 @@ async fn path_upload_is_deferred_and_missing_files_are_reported_before_network_s
     Ok(())
 }
 
+#[cfg(any(feature = "reqwest", feature = "ureq"))]
 #[tokio::test]
 async fn file_id_and_remote_url_reuse_stay_json_requests() -> anyhow::Result<()> {
     let server = MockServer::start().await;
@@ -193,7 +205,7 @@ async fn file_id_and_remote_url_reuse_stay_json_requests() -> anyhow::Result<()>
             .await;
     }
 
-    let bot = Bot::with_api_url(TOKEN, &server.uri())?;
+    let bot = Bot::with_api_url_and_backend(TOKEN, &server.uri(), support::backend())?;
     bot.request(SendPhoto::new(42, "existing-file")).await?;
     bot.request(SendAnimation::new(
         42,
@@ -205,6 +217,7 @@ async fn file_id_and_remote_url_reuse_stay_json_requests() -> anyhow::Result<()>
     Ok(())
 }
 
+#[cfg(any(feature = "reqwest", feature = "ureq"))]
 #[tokio::test]
 async fn get_file_and_bounded_download_preserve_the_file_path() -> anyhow::Result<()> {
     let server = MockServer::start().await;
@@ -219,7 +232,8 @@ async fn get_file_and_bounded_download_preserve_the_file_path() -> anyhow::Resul
         .mount(&server)
         .await;
 
-    let bot = Bot::with_api_url(TOKEN, &format!("{}/api", server.uri()))?;
+    let bot =
+        Bot::with_api_url_and_backend(TOKEN, &format!("{}/api", server.uri()), support::backend())?;
     let mut file = bot.request(GetFile::new("file-1")).await?;
     assert_eq!(bot.download(&file).await?, b"content");
 
@@ -272,10 +286,11 @@ fn callback_encoding_is_versioned_stable_and_bounded_by_utf8_bytes() -> anyhow::
     Ok(())
 }
 
+#[cfg(any(feature = "reqwest", feature = "ureq"))]
 #[tokio::test]
 async fn invalid_buttons_fail_before_network_and_plain_text_is_not_html() -> anyhow::Result<()> {
     let server = MockServer::start().await;
-    let bot = Bot::with_api_url(TOKEN, &server.uri())?;
+    let bot = Bot::with_api_url_and_backend(TOKEN, &server.uri(), support::backend())?;
     let keyboard = InlineKeyboard::new().row([InlineButton::callback("bad", "中".repeat(22))]);
 
     assert!(matches!(
@@ -305,6 +320,7 @@ async fn start(_context: Context) -> anyhow::Result<()> {
     Ok(())
 }
 
+#[cfg(any(feature = "reqwest", feature = "ureq"))]
 #[tokio::test]
 async fn command_menu_publication_is_explicit_and_mini_app_buttons_are_typed() -> anyhow::Result<()>
 {
@@ -318,7 +334,8 @@ async fn command_menu_publication_is_explicit_and_mini_app_buttons_are_typed() -
         .mount(&server)
         .await;
 
-    let bot = Bot::with_api_url(TOKEN, &server.uri())?.command(start);
+    let bot =
+        Bot::with_api_url_and_backend(TOKEN, &server.uri(), support::backend())?.command(start);
     assert!(
         server
             .received_requests()
@@ -376,10 +393,11 @@ fn callback_namespace_and_version_can_be_fixed_across_type_renames() -> anyhow::
     Ok(())
 }
 
+#[cfg(any(feature = "reqwest", feature = "ureq"))]
 #[tokio::test]
 async fn oversized_photos_and_invalid_media_fail_before_sending() -> anyhow::Result<()> {
     let server = MockServer::start().await;
-    let bot = Bot::with_api_url(TOKEN, &server.uri())?;
+    let bot = Bot::with_api_url_and_backend(TOKEN, &server.uri(), support::backend())?;
 
     assert!(matches!(
         bot.request(SendPhoto::new(

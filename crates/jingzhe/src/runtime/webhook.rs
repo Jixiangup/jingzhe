@@ -9,10 +9,10 @@ use axum::{
     response::{IntoResponse, Response},
     routing::post,
 };
-use reqwest::Url;
 use subtle::ConstantTimeEq;
 use tokio::sync::Semaphore;
 use tracing::{info, warn};
+use url::Url;
 
 use super::{ModeLease, RunError};
 use crate::{Bot, Error, SetWebhook, Update};

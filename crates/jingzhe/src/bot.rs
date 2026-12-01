@@ -4,7 +4,7 @@ use tokio::{io::AsyncWrite, sync::OnceCell};
 
 use crate::{
     ApiClient, BotCommand, Callback, CallbackData, CallbackHandler, CommandDefinition, Context,
-    DownloadFile, Error, HandlerError, HandlerFailure, PollingConfig, Request, Result,
+    DownloadFile, Error, HandlerError, HandlerFailure, HttpBackend, PollingConfig, Request, Result,
     SetMyCommands, Update, router::Router,
 };
 
@@ -46,7 +46,7 @@ impl Bot {
     /// 官方文档：<https://core.telegram.org/bots/api#authorizing-your-bot>。
     ///
     /// # 错误
-    /// Token 结构或 HTTP 客户端配置无效时返回明确错误。
+    /// Token 结构或 HTTP 客户端配置无效、未启用后端或存在多个后端时返回明确错误。
     pub fn new(token: impl Into<String>) -> Result<Self> {
         Self::with_api_url(token, "https://api.telegram.org")
     }
@@ -55,15 +55,42 @@ impl Bot {
     /// 官方文档：<https://core.telegram.org/bots/api#using-a-local-bot-api-server>。
     ///
     /// # 错误
-    /// Token、地址或 HTTP 客户端配置无效时返回错误。
+    /// Token、地址或 HTTP 客户端配置无效、未启用后端或存在多个后端时返回错误。
     pub fn with_api_url(token: impl Into<String>, api_url: &str) -> Result<Self> {
-        Ok(Self {
-            client: Arc::new(ApiClient::with_api_url(token, api_url)?),
+        Ok(Self::from_client(ApiClient::with_api_url(token, api_url)?))
+    }
+
+    /// 使用官方 Telegram 服务和显式指定的 HTTP 后端创建 Bot，不联网。
+    ///
+    /// # 错误
+    /// Token 无效、后端未启用或客户端配置失败时返回错误。
+    pub fn with_backend(token: impl Into<String>, backend: HttpBackend) -> Result<Self> {
+        Ok(Self::from_client(ApiClient::with_backend(token, backend)?))
+    }
+
+    /// 使用自定义 API 根地址和显式指定的 HTTP 后端创建 Bot，不联网。
+    /// 官方文档：<https://core.telegram.org/bots/api#using-a-local-bot-api-server>。
+    ///
+    /// # 错误
+    /// Token、根地址、后端或客户端配置无效时返回错误。
+    pub fn with_api_url_and_backend(
+        token: impl Into<String>,
+        api_url: &str,
+        backend: HttpBackend,
+    ) -> Result<Self> {
+        Ok(Self::from_client(ApiClient::with_api_url_and_backend(
+            token, api_url, backend,
+        )?))
+    }
+
+    fn from_client(client: ApiClient) -> Self {
+        Self {
+            client: Arc::new(client),
             state: Arc::new(()),
             router: Arc::new(Router::default()),
             username: Arc::new(OnceCell::new()),
             polling: PollingConfig::default(),
-        })
+        }
     }
 
     /// 安装使用者定义的共享状态，不要求 Clone，也不自动加全局 Mutex。

@@ -1,12 +1,47 @@
 # 惊蛰（Jingzhe）
 
-`jingzhe` 提供 Telegram API 通信、命令声明、共享状态、消息和回调路由、长轮询及可选的 Axum Webhook。入口为 `src/jingzhe.rs`。
+`jingzhe` 0.1.0 提供 Telegram API 通信、命令声明、共享状态、消息和回调路由、长轮询及可选的 Axum Webhook。
 
 官方 API 文档：[https://core.telegram.org/bots/api](https://core.telegram.org/bots/api)。当前基于 **Bot API 10.5**，每个方法和类型的 Rust 文档都包含对应的官方链接。请求与模型由 Rust 源码直接维护，不依赖派生 JSON、抓取工具或生成器。
 
+## HTTP 后端与 TLS
+
+默认启用 `reqwest` 和 `rustls-tls`。HTTP 后端与 TLS 是独立的功能开关：
+
+| Feature | 作用 |
+| --- | --- |
+| `reqwest` | 使用异步 reqwest 后端，默认启用 |
+| `ureq` | 使用 ureq 后端，网络操作在 Tokio 阻塞任务中执行 |
+| `rustls-tls` | 为已启用的后端启用 Rustls，默认启用 |
+| `native-tls` | 为已启用的后端启用 Native TLS |
+| `webhook` | 启用 Axum Webhook 服务端和路由集成 |
+
+```toml
+jingzhe = { version = "0.1.0", default-features = false, features = ["ureq", "native-tls"] }
+```
+
+`Bot::new` 和 `ApiClient::new` 自动选择唯一启用的 HTTP 后端。未启用后端或同时启用两个后端时，在构造阶段返回 `Error::InvalidParameter`，错误包含处理建议。多个后端通过 `Bot::with_backend(token, HttpBackend::Reqwest)` 或 `ApiClient::with_backend` 显式选择；自定义服务地址使用 `with_api_url_and_backend(token, url, backend)`。
+
+显式选择未编译的后端会报错。两个后端都启用且已明确选择时，通过 `tracing::info!` 提示可关闭另一后端的 feature；代理配置更新保留所选后端。`bot.client().backend()` 可查询当前后端。
+
+TLS feature 不会隐式启用 HTTP 后端。同时启用两种 TLS 实现时选择 Rustls。未启用 TLS 时允许连接 HTTP 本地服务，HTTPS 请求返回配置错误。
+
+运行示例时可使用 `cargo run -p jingzhe --no-default-features --features ureq,rustls-tls --example get_me` 切换后端。示例使用自动选择，因此同时启用两个后端时也会报告歧义。
+
+ureq 的响应通过有界通道流式读取。丢弃响应不能立即中断已开始的阻塞网络操作，但后台操作仍受请求超时限制。更详细的接口见 [jingzhe-http](../http/README.md)。
+
 ## API 请求
 
-项目尚未发布，当前可在 workspace 中运行示例，或由应用通过本地 path 依赖使用。
+在应用的 `Cargo.toml` 中添加依赖：
+
+```toml
+[dependencies]
+jingzhe = "0.1.0"
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+anyhow = "1"
+```
+
+以下示例从进程环境变量读取 Bot Token 和目标聊天 ID：
 
 ```rust
 use jingzhe::{Bot, GetMe, ParseMode, SendMessage};
@@ -255,14 +290,14 @@ Mini App 入口包括 `InlineButton::web_app`、`KeyboardButton::web_app`、`Men
 | 精细日志过滤 | 无 | `RUST_LOG` | 无 |
 | 请求总超时 | `telegram.request_timeout_seconds` | `TELEGRAM_REQUEST_TIMEOUT_SECONDS` | 30 秒 |
 | 显式 HTTP 代理 | `telegram.proxy_url` | `HTTPS_PROXY`、`ALL_PROXY`、`HTTP_PROXY` 及小写形式 | 自动检测 |
-| 代理绕过 | `telegram.no_proxy` | `NO_PROXY` 或 `no_proxy` | 按 reqwest 环境配置 |
+| 代理绕过 | `telegram.no_proxy` | `NO_PROXY` 或 `no_proxy` | 按所选 HTTP 后端解释 |
 | Bot Token | 无 | `TELEGRAM_BOT_TOKEN` | 必填 |
 
 同一来源中 `RUST_LOG` 优先于 `LOG_LEVEL`；进程 LOG_LEVEL 仍优先于 .env RUST_LOG。等级支持 TRACE、DEBUG、INFO、WARN、ERROR、OFF，大小写均可；空值和不合法配置会报错。未知 TOML 字段不静默忽略，错误提示给出行号或字段及处理建议，不输出原始行或凭据。
 
 示例解析代理时，每个来源内部按 HTTPS_PROXY、ALL_PROXY、HTTP_PROXY 顺序查找（各自大写优先于小写），然后才读取低优先级来源。示例会将选中的地址作为统一代理应用，NO_PROXY 仍生效。
 
-直接使用库时，默认由 reqwest 按请求协议自动检测标准环境代理及 NO_PROXY，**HTTPS 目标推荐设置 `HTTPS_PROXY=http://127.0.0.1:7890`**：前者是目标协议，后者表示使用 HTTP CONNECT 代理，不是配置错误。也可调用 `proxy_url` 显式指定统一代理，或 `proxy_url_with_bypass(url, bypass)` 指定绕过列表；`no_proxy()` 禁用环境、系统及显式代理。当前显式代理仅支持 HTTP/HTTPS，未启用 SOCKS。
+直接使用库时，默认由所选 HTTP 后端按请求协议检测标准环境代理及 NO_PROXY，**HTTPS 目标推荐设置 `HTTPS_PROXY=http://127.0.0.1:7890`**：前者是目标协议，后者表示使用 HTTP CONNECT 代理，不是配置错误。也可调用 `proxy_url` 显式指定统一代理，或 `proxy_url_with_bypass(url, bypass)` 指定绕过列表；`no_proxy()` 禁用环境、系统及显式代理。当前显式代理仅支持 HTTP/HTTPS，未启用 SOCKS。NO_PROXY 的匹配规则由各 HTTP 后端解释。ureq 对 HTTP 目标也使用 CONNECT 隧道，代理需要允许相应的目标端口。
 
 库不读取 .env，不修改进程环境，也不安装全局日志订阅器。`.env` 已被 Git 忽略；`.env.example` 只保留 Token 模板。代理、Bot Token 和 Webhook Secret 不应写入共享配置或日志。
 
@@ -288,7 +323,7 @@ Mini App 入口包括 `InlineButton::web_app`、`KeyboardButton::web_app`、`Men
 
 对象的已知字段直接建模，未知扩展字段通常保留在 `extra`。固定的 discriminator 使用私有受限类型实现，不暴露额外公共枚举。联合类型接受本版本已知的分支，协议字段缺失或类型错误会传播解析错误。大型递归对象使用 Box，避免解析消息树时耗尽异步线程栈。
 
-多步会话、业务数据库、持久化队列、业务去重和发送调度仍由应用实现。项目尚未发布，尚未执行真实 Telegram 服务端到端验证；线上权限、额度、支付资格、客户端兼容和官方限制需在实际账户验证。
+多步会话、业务数据库、持久化队列、业务去重和发送调度由应用实现。线上权限、额度、支付资格和客户端兼容性以 Telegram 官方说明及实际账户行为为准。
 
 ## 验证与许可证
 
@@ -302,4 +337,4 @@ cargo test --workspace --no-default-features
 RUSTDOCFLAGS='-D warnings' cargo doc --workspace --all-features --no-deps
 ```
 
-本 crate 使用 [MIT 许可证](../../LICENSE)。
+本 crate 使用 [MIT 许可证](LICENSE)。
