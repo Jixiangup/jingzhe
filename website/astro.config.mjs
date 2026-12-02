@@ -87,6 +87,7 @@ export default defineConfig({
           items: [
             { label: 'Long polling', translations: { 'zh-CN': '长轮询' }, link: '/guide/polling/' },
             { label: 'Webhook', translations: { 'zh-CN': 'Webhook' }, link: '/guide/webhook/' },
+            { label: 'Custom Bot API server', translations: { 'zh-CN': '自定义 Bot API 服务器' }, link: '/guide/custom-api-server/' },
             { label: 'HTTP backends and TLS', translations: { 'zh-CN': 'HTTP 后端与 TLS' }, link: '/guide/http/' },
             { label: 'Configuration and logging', translations: { 'zh-CN': '配置与日志' }, link: '/guide/configuration/' },
           ],

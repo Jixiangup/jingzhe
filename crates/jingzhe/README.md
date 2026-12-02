@@ -30,6 +30,21 @@ TLS feature 不会隐式启用 HTTP 后端。同时启用两种 TLS 实现时选
 
 ureq 的响应通过有界通道流式读取。丢弃响应不能立即中断已开始的阻塞网络操作，但后台操作仍受请求超时限制。更详细的接口见 [jingzhe-http](../http/README.md)。
 
+## 自定义 Bot API 服务器
+
+Telegram 支持本地 Bot API 服务器。除大多数应用使用的云端 `https://api.telegram.org` 外，可以使用自定义 API 根地址连接本地服务器或兼容服务：
+
+```rust
+use jingzhe::{Bot, HttpBackend};
+
+let bot = Bot::with_api_url(token, "http://127.0.0.1:8081")?;
+let bot = Bot::with_api_url_and_backend(token, "http://127.0.0.1:8081", HttpBackend::Reqwest)?;
+```
+
+根地址支持 HTTP/HTTPS 和路径前缀，不包含 `bot<token>` 或方法名。请求和长轮询可以直接使用自定义服务器；当前内置的 `SetWebhook` 与 `WebhookConfig` 仍要求 HTTPS。官方说明：[Using a local Bot API server](https://core.telegram.org/bots/api#using-a-local-bot-api-server)。
+
+完整说明见官网文档：[Custom Bot API server](https://jingzhe.liujixiang.me/guide/custom-api-server/) / [自定义 Bot API 服务器](https://jingzhe.liujixiang.me/zh-cn/guide/custom-api-server/)。
+
 ## API 请求
 
 在应用的 `Cargo.toml` 中添加依赖：
