@@ -72,6 +72,16 @@ export default defineConfig({
           ],
         },
         {
+          label: 'AI skill',
+          translations: { 'zh-CN': 'AI Skill' },
+          items: [
+            { label: 'Overview', translations: { 'zh-CN': '概览' }, link: '/skill/overview/' },
+            { label: 'Use the skill', translations: { 'zh-CN': '使用 Skill' }, link: '/skill/quick-start/' },
+            { label: 'Development patterns', translations: { 'zh-CN': '开发模式' }, link: '/skill/patterns/' },
+            { label: 'Review checklist', translations: { 'zh-CN': '检查清单' }, link: '/skill/checklist/' },
+          ],
+        },
+        {
           label: 'Core features',
           translations: { 'zh-CN': '核心功能' },
           items: [

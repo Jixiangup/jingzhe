@@ -1,8 +1,20 @@
-# Jingzhe
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/brand/jingzhe-logo-dark.svg">
+    <img src="assets/brand/jingzhe-logo-light.svg" width="128" alt="Jingzhe logo">
+  </picture>
+</p>
 
-[English](README.md) · [简体中文](README.zh-CN.md)
+<h1 align="center">Jingzhe</h1>
 
-Declarative, async, type-safe Rust Telegram Bot API library.
+<p align="center">
+  <strong>Declarative, async, type-safe Rust Telegram Bot API library.</strong>
+</p>
+
+<p align="center">
+  <a href="README.md">English</a> ·
+  <a href="README.zh-CN.md">简体中文</a>
+</p>
 
 Jingzhe combines typed API requests, command routing, typed event handling, and message routing behind one `Bot` entry point. It targets **Telegram Bot API 10.5**.
 

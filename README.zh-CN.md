@@ -1,8 +1,20 @@
-# 惊蛰
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/brand/jingzhe-logo-dark.svg">
+    <img src="assets/brand/jingzhe-logo-light.svg" width="128" alt="惊蛰 Logo">
+  </picture>
+</p>
 
-[English](README.md) · [简体中文](README.zh-CN.md)
+<h1 align="center">惊蛰</h1>
 
-声明式、异步、类型安全的 Rust Telegram Bot API 库。
+<p align="center">
+  <strong>声明式、异步、类型安全的 Rust Telegram Bot API 库。</strong>
+</p>
+
+<p align="center">
+  <a href="README.md">English</a> ·
+  <a href="README.zh-CN.md">简体中文</a>
+</p>
 
 惊蛰将类型化 API 请求、命令路由、类型化事件处理和消息路由整合在同一个 `Bot` 入口中，面向 **Telegram Bot API 10.5**。
 
