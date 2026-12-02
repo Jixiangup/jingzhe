@@ -26,17 +26,19 @@ pub struct WebhookConfig {
     secret: Option<String>,
     max_body_bytes: usize,
     concurrency: usize,
+    allow_http: bool,
 }
 
 impl WebhookConfig {
-    /// 指定公开 HTTPS URL，路由使用其路径；必须另设 secret_token。
-    pub fn new(public_https_url: impl Into<String>) -> Self {
+    /// 指定公开 URL，默认要求 HTTPS；必须另设 secret_token。
+    pub fn new(public_url: impl Into<String>) -> Self {
         Self {
-            url: public_https_url.into(),
+            url: public_url.into(),
             listen: "127.0.0.1:3000".into(),
             secret: None,
             max_body_bytes: 1024 * 1024,
             concurrency: 1,
+            allow_http: false,
         }
     }
 
@@ -50,6 +52,16 @@ impl WebhookConfig {
     /// 官方文档：<https://core.telegram.org/bots/api#setwebhook>。
     pub fn secret_token(mut self, secret: impl Into<String>) -> Self {
         self.secret = Some(secret.into());
+        self
+    }
+
+    /// 允许 HTTP Webhook 地址。
+    ///
+    /// 仅适用于本地或兼容的自建 Bot API 服务器。Telegram 云端 API 不接受
+    /// HTTP Webhook；普通部署应保持 HTTPS。
+    /// 官方文档：<https://core.telegram.org/bots/api#using-a-local-bot-api-server>。
+    pub fn allow_http(mut self) -> Self {
+        self.allow_http = true;
         self
     }
 
@@ -69,7 +81,8 @@ impl WebhookConfig {
         let url = Url::parse(&self.url).map_err(|_| Error::InvalidParameter {
             message: "Webhook 公开地址不是有效 URL",
         })?;
-        if url.scheme() != "https"
+        let allowed_scheme = url.scheme() == "https" || (self.allow_http && url.scheme() == "http");
+        if !allowed_scheme
             || url.host_str().is_none()
             || !url.username().is_empty()
             || url.password().is_some()
@@ -77,7 +90,7 @@ impl WebhookConfig {
             || url.fragment().is_some()
         {
             return Err(Error::InvalidParameter {
-                message: "Webhook 公开 URL 必须为不含凭据、查询参数和片段的 HTTPS URL",
+                message: "Webhook 公开 URL 默认必须为 HTTPS；本地 Bot API 服务器使用 HTTP 时请显式调用 allow_http()",
             }
             .into());
         }
@@ -190,9 +203,12 @@ impl<ApplicationState: Send + Sync + 'static> Bot<ApplicationState> {
         let (_, secret) = config.validate()?;
 
         let mut shutdown = Box::pin(shutdown);
-        let request = SetWebhook::new(config.url.clone())
+        let mut request = SetWebhook::new(config.url.clone())
             .secret_token(secret)
             .max_connections(config.concurrency.min(100) as u16);
+        if config.allow_http {
+            request = request.allow_http();
+        }
 
         tokio::select! {
             biased;

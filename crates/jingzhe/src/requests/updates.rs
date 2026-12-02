@@ -80,6 +80,8 @@ pub struct SetWebhook {
     /// IP地址。
     #[serde(skip_serializing_if = "Option::is_none")]
     ip_address: Option<String>,
+    #[serde(skip)]
+    allow_http: bool,
 }
 
 impl std::fmt::Debug for SetWebhook {
@@ -99,6 +101,7 @@ impl SetWebhook {
         Self {
             certificate: None,
             ip_address: None,
+            allow_http: false,
 
             url: url.into(),
             secret_token: None,
@@ -123,10 +126,23 @@ impl SetWebhook {
         self
     }
 
+    /// 允许 HTTP Webhook 地址。
+    ///
+    /// 仅适用于本地或兼容的自建 Bot API 服务器。Telegram 云端 API 不接受
+    /// HTTP Webhook；普通部署应保持 HTTPS。
+    /// 官方文档：<https://core.telegram.org/bots/api#using-a-local-bot-api-server>。
+    pub fn allow_http(mut self) -> Self {
+        self.allow_http = true;
+        self
+    }
+
     fn validate_parameters(&self) -> Result<()> {
-        if !self.url.is_empty() && !self.url.starts_with("https://") {
+        if !self.url.is_empty()
+            && !self.url.starts_with("https://")
+            && !(self.allow_http && self.url.starts_with("http://"))
+        {
             return Err(Error::InvalidParameter {
-                message: "Webhook 公开 URL 必须使用 HTTPS；删除 Webhook 请使用 DeleteWebhook",
+                message: "Webhook 公开 URL 必须使用 HTTPS；本地 Bot API 服务器使用 HTTP 时请显式调用 allow_http()",
             });
         }
         if let Some(secret) = &self.secret_token {

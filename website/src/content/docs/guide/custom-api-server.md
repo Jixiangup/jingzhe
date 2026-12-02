@@ -51,15 +51,37 @@ let bot = Bot::with_api_url(token, "http://127.0.0.1:8081/telegram")?;
 
 Requests are appended under that prefix as `bot<token>/<method>`.
 
-## Webhook limitation
+## HTTP webhooks
 
-The official local Bot API server accepts HTTP webhook URLs, local IP addresses, and arbitrary ports. Jingzhe's built-in webhook helpers are stricter: `SetWebhook` and `WebhookConfig` currently require an HTTPS webhook URL.
+The official local Bot API server accepts HTTP webhook URLs, local IP addresses, and arbitrary ports. Jingzhe keeps HTTPS as the safe default and requires an explicit opt-in for HTTP:
 
-For a local server:
+```rust
+use jingzhe::{Bot, WebhookConfig};
 
-- Use long polling, which works with `with_api_url`.
-- Or run your own HTTP service and call `bot.process_update(update).await`.
-- If you need the local server's HTTP webhook support, configure it outside the current `SetWebhook` / `WebhookConfig` helpers and document the integration for your application.
+let webhook = WebhookConfig::new("http://127.0.0.1:3000/telegram")
+    .allow_http()
+    .secret_token(secret);
+
+Bot::with_api_url(token, "http://127.0.0.1:8081")?
+    .run_webhook(webhook)
+    .await?;
+```
+
+For a lower-level request:
+
+```rust
+bot.request(
+    SetWebhook::new("http://127.0.0.1:3000/telegram")
+        .allow_http()
+        .secret_token(secret),
+).await?;
+```
+
+Only call `allow_http()` when the API root is a trusted local or compatible self-hosted server.
+
+:::caution
+`allow_http()` only disables client-side validation. It does not make `api.telegram.org` accept HTTP. With the Telegram cloud API, always use an HTTPS webhook URL and do not enable `allow_http()`.
+:::
 
 ## File limits
 

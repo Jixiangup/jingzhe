@@ -41,7 +41,11 @@ async fn main() -> anyhow::Result<()> {
 }
 ```
 
-The public URL must use HTTPS. The local listener defaults to `127.0.0.1:3000`; TLS is normally terminated by a reverse proxy.
+The public URL must use HTTPS when connected to the Telegram cloud API. The local listener defaults to `127.0.0.1:3000`; TLS is normally terminated by a reverse proxy. With a local Bot API server, an HTTP URL can be enabled explicitly with `.allow_http()` on `WebhookConfig`.
+
+:::caution
+`allow_http()` only skips client-side validation. The Telegram cloud API at `api.telegram.org` still requires an HTTPS webhook URL.
+:::
 
 `run_webhook` validates the configuration, binds the listener, and then explicitly calls `setWebhook`. It preserves pending updates by default and does not publish command menus automatically. On shutdown it waits for in-flight requests and does not delete the Telegram webhook.
 

@@ -51,15 +51,37 @@ let bot = Bot::with_api_url(token, "http://127.0.0.1:8081/telegram")?;
 
 请求会追加为 `bot<token>/<方法名>`。
 
-## Webhook 限制
+## HTTP Webhook
 
-Telegram 官方本地 Bot API 服务器允许 HTTP Webhook、本地 IP 和任意端口。惊蛰内置 Webhook 接口更严格：`SetWebhook` 和 `WebhookConfig` 目前仍要求 HTTPS 地址。
+Telegram 官方本地 Bot API 服务器允许 HTTP Webhook、本地 IP 和任意端口。惊蛰默认仍要求 HTTPS，需要显式开启 HTTP：
 
-使用本地服务器时：
+```rust
+use jingzhe::{Bot, WebhookConfig};
 
-- 推荐使用长轮询，它可以直接配合 `with_api_url`。
-- 或运行自己的 HTTP 服务，并调用 `bot.process_update(update).await`。
-- 如果需要本地服务器的 HTTP Webhook，请在当前 `SetWebhook` / `WebhookConfig` 之外完成配置，并在应用中记录集成方式。
+let webhook = WebhookConfig::new("http://127.0.0.1:3000/telegram")
+    .allow_http()
+    .secret_token(secret);
+
+Bot::with_api_url(token, "http://127.0.0.1:8081")?
+    .run_webhook(webhook)
+    .await?;
+```
+
+直接设置 Webhook 时：
+
+```rust
+bot.request(
+    SetWebhook::new("http://127.0.0.1:3000/telegram")
+        .allow_http()
+        .secret_token(secret),
+).await?;
+```
+
+只有在 API 根地址是可信任的本地或兼容自建服务器时，才应调用 `allow_http()`。
+
+:::caution
+`allow_http()` 只关闭客户端校验，并不会让 `api.telegram.org` 接受 HTTP。连接 Telegram 云端 API 时必须使用 HTTPS Webhook，不要启用 `allow_http()`。
+:::
 
 ## 文件限制
 

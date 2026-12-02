@@ -41,7 +41,7 @@ let bot = Bot::with_api_url(token, "http://127.0.0.1:8081")?;
 let bot = Bot::with_api_url_and_backend(token, "http://127.0.0.1:8081", HttpBackend::Reqwest)?;
 ```
 
-根地址支持 HTTP/HTTPS 和路径前缀，不包含 `bot<token>` 或方法名。请求和长轮询可以直接使用自定义服务器；当前内置的 `SetWebhook` 与 `WebhookConfig` 仍要求 HTTPS。官方说明：[Using a local Bot API server](https://core.telegram.org/bots/api#using-a-local-bot-api-server)。
+根地址支持 HTTP/HTTPS 和路径前缀，不包含 `bot<token>` 或方法名。请求和长轮询可以直接使用自定义服务器；内置 `SetWebhook` 与 `WebhookConfig` 默认要求 HTTPS，本地服务器使用 HTTP 时需要显式调用 `allow_http()`；该开关只跳过客户端校验，`api.telegram.org` 云端仍要求 HTTPS。官方说明：[Using a local Bot API server](https://core.telegram.org/bots/api#using-a-local-bot-api-server)。
 
 完整说明见官网文档：[Custom Bot API server](https://jingzhe.liujixiang.me/guide/custom-api-server/) / [自定义 Bot API 服务器](https://jingzhe.liujixiang.me/zh-cn/guide/custom-api-server/)。
 

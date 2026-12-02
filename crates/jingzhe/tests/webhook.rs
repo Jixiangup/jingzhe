@@ -213,6 +213,49 @@ async fn invalid_configuration_is_reported_without_panicking_or_exposing_secrets
 }
 
 #[tokio::test]
+async fn local_http_webhook_can_be_published_with_explicit_opt_in() -> anyhow::Result<()> {
+    let token = "123456:WEBHOOK_HTTP";
+    let telegram = MockServer::start().await;
+    let registered = Arc::new(Notify::new());
+    Mock::given(path(format!("/bot{token}/setWebhook")))
+        .and(body_json(json!({
+            "url": "http://127.0.0.1:3000/telegram",
+            "secret_token": SECRET,
+            "max_connections": 1
+        })))
+        .respond_with({
+            let registered = registered.clone();
+            move |_: &wiremock::Request| {
+                registered.notify_one();
+                ResponseTemplate::new(200).set_body_json(json!({"ok": true, "result": true}))
+            }
+        })
+        .expect(1)
+        .mount(&telegram)
+        .await;
+
+    let reservation = std::net::TcpListener::bind("127.0.0.1:0")?;
+    let address = reservation.local_addr()?;
+    drop(reservation);
+    let shutdown = Arc::new(Notify::new());
+    let signal = shutdown.clone();
+    let bot = Bot::with_api_url_and_backend(token, &telegram.uri(), support::backend())?;
+    let config = WebhookConfig::new("http://127.0.0.1:3000/telegram")
+        .allow_http()
+        .secret_token(SECRET)
+        .listen(address.to_string());
+    let running = tokio::spawn(bot.run_webhook_until(config, async move {
+        signal.notified().await;
+    }));
+
+    tokio::time::timeout(Duration::from_secs(2), registered.notified()).await?;
+    shutdown.notify_one();
+    tokio::time::timeout(Duration::from_secs(2), running).await???;
+    telegram.verify().await;
+    Ok(())
+}
+
+#[tokio::test]
 async fn managed_server_sets_webhook_without_dropping_updates_and_drains_requests()
 -> anyhow::Result<()> {
     let token = "123456:WEBHOOK_SERVER";

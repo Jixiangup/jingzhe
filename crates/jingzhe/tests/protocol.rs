@@ -70,6 +70,22 @@ fn recursive_rich_text_and_all_input_union_variants_keep_wire_discriminators() -
     Ok(())
 }
 
+#[test]
+fn http_webhook_requires_explicit_local_opt_in() -> anyhow::Result<()> {
+    let webhook = SetWebhook::new("http://127.0.0.1:8081/webhook").secret_token("secret");
+    assert!(webhook.validate().is_err());
+
+    let webhook = webhook.allow_http();
+    webhook.validate()?;
+    let encoded = serde_json::to_value(webhook)?;
+    assert!(encoded.get("allow_http").is_none());
+
+    SetWebhook::new("https://example.com/webhook")
+        .allow_http()
+        .validate()?;
+    Ok(())
+}
+
 #[cfg(any(feature = "reqwest", feature = "ureq"))]
 #[tokio::test]
 async fn albums_use_distinct_references_for_media_thumbnails_and_covers() -> anyhow::Result<()> {

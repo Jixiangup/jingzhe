@@ -41,7 +41,11 @@ async fn main() -> anyhow::Result<()> {
 }
 ```
 
-公开地址必须是 HTTPS。本地监听默认是 `127.0.0.1:3000`，TLS 通常由反向代理提供。
+连接 Telegram 云端 API 时，公开地址必须是 HTTPS。本地监听默认是 `127.0.0.1:3000`，TLS 通常由反向代理提供。使用本地 Bot API 服务器时，可通过 `WebhookConfig` 的 `.allow_http()` 显式允许 HTTP。
+
+:::caution
+`allow_http()` 只跳过客户端校验；连接 `api.telegram.org` 云端 API 时仍必须使用 HTTPS Webhook。
+:::
 
 `run_webhook` 会先校验、绑定监听，再显式请求 `setWebhook`。默认保留待处理事件，不自动发布命令菜单。退出时等待在途请求完成，不自动删除 Telegram Webhook。
 
