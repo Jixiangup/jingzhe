@@ -1,12 +1,12 @@
 # jingzhe-http
 
-惊蛰 0.1.0 的 HTTP 传输层，提供统一的异步请求、multipart 编码和分块响应读取接口。默认使用 reqwest 与 Rustls，可切换到 ureq 或 Native TLS。
+惊蛰 0.2.0 的 HTTP 传输层，提供统一的异步请求、multipart 编码和分块响应读取接口。默认使用 reqwest 与 Rustls，可切换到 ureq 或 Native TLS。
 
 ## 安装
 
 ```toml
 [dependencies]
-jingzhe-http = "0.1.0"
+jingzhe-http = "0.2.0"
 ```
 
 使用惊蛰构建机器人时，通常只需依赖 `jingzhe`，由它转发传输层 feature。
@@ -36,7 +36,7 @@ fn main() -> jingzhe_http::Result<()> {
 TLS feature 不会隐式启用 HTTP 后端。如果同时启用两种 TLS 实现，统一选择 Rustls。未启用 TLS 时仍可请求 HTTP 地址；HTTPS 请求返回配置错误。使用 ureq 与 Native TLS：
 
 ```toml
-jingzhe-http = { version = "0.1.0", default-features = false, features = ["ureq", "native-tls"] }
+jingzhe-http = { version = "0.2.0", default-features = false, features = ["ureq", "native-tls"] }
 ```
 
 ## 传输行为

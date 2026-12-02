@@ -1,6 +1,6 @@
 # 惊蛰（Jingzhe）
 
-`jingzhe` 0.1.0 提供 Telegram API 通信、命令声明、共享状态、消息和回调路由、长轮询及可选的 Axum Webhook。
+`jingzhe` 0.2.0 提供 Telegram API 通信、命令声明、共享状态、消息和回调路由、长轮询及可选的 Axum Webhook。
 
 官方 API 文档：[https://core.telegram.org/bots/api](https://core.telegram.org/bots/api)。当前基于 **Bot API 10.5**，每个方法和类型的 Rust 文档都包含对应的官方链接。请求与模型由 Rust 源码直接维护，不依赖派生 JSON、抓取工具或生成器。
 
@@ -21,7 +21,7 @@
 | `webhook` | 启用 Axum Webhook 服务端和路由集成 |
 
 ```toml
-jingzhe = { version = "0.1.0", default-features = false, features = ["ureq", "native-tls"] }
+jingzhe = { version = "0.2.0", default-features = false, features = ["ureq", "native-tls"] }
 ```
 
 `Bot::new(BotConfig::new(token))` 和 `ApiClient::new(token)` 自动选择唯一启用的 HTTP 后端。未启用后端或同时启用两个后端时，在构造阶段返回 `Error::InvalidParameter`，错误包含处理建议。多个后端通过 `BotConfig::backend` 或 `ApiClient::with_backend` 显式选择；自定义服务地址使用 `BotConfig::api_url`。
@@ -55,7 +55,7 @@ let bot = Bot::new(BotConfig::new(token).api_url("http://127.0.0.1:8081").backen
 
 ```toml
 [dependencies]
-jingzhe = "0.1.0"
+jingzhe = "0.2.0"
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 anyhow = "1"
 ```

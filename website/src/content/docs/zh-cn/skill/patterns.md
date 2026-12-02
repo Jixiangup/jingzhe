@@ -72,7 +72,7 @@ async fn handle_action(
 显式启用 feature：
 
 ```toml
-jingzhe = { version = "0.1.0", features = ["webhook"] }
+jingzhe = { version = "0.2.0", features = ["webhook"] }
 ```
 
 然后通过 `run_webhook` 校验、绑定并发布，或者把 `webhook_router` 合并到已有 Axum 应用。Telegram 云端 API 要求 HTTPS，`allow_http()` 只适用于明确连接的本地 Bot API 服务器。

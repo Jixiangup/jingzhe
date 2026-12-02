@@ -156,7 +156,7 @@ Use the payload type that matches the `UpdateEvent` field. Do not use `.on_event
 ## Webhook
 
 ```toml
-jingzhe = { version = "0.1.0", features = ["webhook"] }
+jingzhe = { version = "0.2.0", features = ["webhook"] }
 ```
 
 ```rust

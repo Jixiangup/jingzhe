@@ -8,13 +8,13 @@ description: Choose reqwest or ureq, and configure Rustls, Native TLS, proxies, 
 The default stack is **reqwest + Rustls**:
 
 ```toml title="Cargo.toml"
-jingzhe = "0.1.0"
+jingzhe = "0.2.0"
 ```
 
 To use ureq with Native TLS:
 
 ```toml title="Cargo.toml"
-jingzhe = { version = "0.1.0", default-features = false, features = ["ureq", "native-tls"] }
+jingzhe = { version = "0.2.0", default-features = false, features = ["ureq", "native-tls"] }
 ```
 
 | Feature | Purpose | Default |

@@ -1,6 +1,6 @@
 # jingzhe-macros
 
-惊蛰 0.1.0 的过程宏 crate，提供命令、事件属性宏和回调数据派生宏。宏从主库 `jingzhe` 重新导出，应用通常只需添加 `jingzhe = "0.1.0"`，无需直接依赖本 crate。
+惊蛰 0.2.0 的过程宏 crate，提供命令、事件属性宏和回调数据派生宏。宏从主库 `jingzhe` 重新导出，应用通常只需添加 `jingzhe = "0.2.0"`，无需直接依赖本 crate。
 
 Telegram Bot API 官方文档：[https://core.telegram.org/bots/api](https://core.telegram.org/bots/api)。
 

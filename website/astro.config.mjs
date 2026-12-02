@@ -113,7 +113,7 @@ export default defineConfig({
             {
               label: 'Rust API reference',
               translations: { 'zh-CN': 'Rust API 参考' },
-              link: 'https://docs.rs/jingzhe/0.1.0/jingzhe/',
+              link: 'https://docs.rs/jingzhe/0.2.0/jingzhe/',
               attrs: { target: '_blank', rel: 'noreferrer' },
             },
             {

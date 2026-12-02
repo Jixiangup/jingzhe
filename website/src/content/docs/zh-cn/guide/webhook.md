@@ -8,7 +8,7 @@ description: 通过独立的 Axum 服务或已有 Axum 应用接收 Telegram 更
 Webhook 由可选 `webhook` feature 提供，使用 Axum 0.8，默认不会引入 HTTP 服务端：
 
 ```toml title="Cargo.toml"
-jingzhe = { version = "0.1.0", features = ["webhook"] }
+jingzhe = { version = "0.2.0", features = ["webhook"] }
 ```
 
 ## 独立运行

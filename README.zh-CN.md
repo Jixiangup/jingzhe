@@ -26,7 +26,7 @@
 ## 文档
 
 - [官网文档](https://jingzhe.liujixiang.me/zh-cn/) · [文档源码](website/)
-- [Rust API 参考](https://docs.rs/jingzhe/0.1.0/jingzhe/)
+- [Rust API 参考](https://docs.rs/jingzhe/0.2.0/jingzhe/)
 - [示例](examples/)
 - [贡献指南](CONTRIBUTING.md)
 - [Telegram Bot API 官方文档](https://core.telegram.org/bots/api)

@@ -26,7 +26,7 @@ Jingzhe combines typed API requests, command routing, typed event handling, and 
 ## Documentation
 
 - [Documentation](https://jingzhe.liujixiang.me/) · [Documentation source](website/)
-- [API reference](https://docs.rs/jingzhe/0.1.0/jingzhe/)
+- [API reference](https://docs.rs/jingzhe/0.2.0/jingzhe/)
 - [Examples](examples/)
 - [Contributing](CONTRIBUTING.md)
 - [Telegram Bot API](https://core.telegram.org/bots/api)

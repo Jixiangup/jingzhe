@@ -8,13 +8,13 @@ description: 选择 reqwest 或 ureq，并配置 Rustls、Native TLS、代理和
 默认使用 **reqwest + Rustls**：
 
 ```toml title="Cargo.toml"
-jingzhe = "0.1.0"
+jingzhe = "0.2.0"
 ```
 
 切换为 ureq 和 Native TLS：
 
 ```toml title="Cargo.toml"
-jingzhe = { version = "0.1.0", default-features = false, features = ["ureq", "native-tls"] }
+jingzhe = { version = "0.2.0", default-features = false, features = ["ureq", "native-tls"] }
 ```
 
 | Feature | 作用 | 默认启用 |

@@ -72,7 +72,7 @@ Remember that a typed `UpdateEvent::Message` handler runs before commands. Do no
 Enable the feature explicitly:
 
 ```toml
-jingzhe = { version = "0.1.0", features = ["webhook"] }
+jingzhe = { version = "0.2.0", features = ["webhook"] }
 ```
 
 Then validate, bind, and publish through `run_webhook`, or merge `webhook_router` into an existing Axum application. The Telegram cloud API requires HTTPS. `allow_http()` is only for an explicitly local Bot API server.

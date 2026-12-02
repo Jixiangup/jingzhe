@@ -8,7 +8,7 @@ description: Receive Telegram updates through a standalone Axum service or an ex
 Webhook support is available through the optional `webhook` feature and uses Axum 0.8. It does not pull an HTTP server into the default build:
 
 ```toml title="Cargo.toml"
-jingzhe = { version = "0.1.0", features = ["webhook"] }
+jingzhe = { version = "0.2.0", features = ["webhook"] }
 ```
 
 ## Run standalone

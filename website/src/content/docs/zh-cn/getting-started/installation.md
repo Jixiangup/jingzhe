@@ -15,7 +15,7 @@ Telegram Bot API 官方文档：<https://core.telegram.org/bots/api>。
 
 ```toml title="Cargo.toml"
 [dependencies]
-jingzhe = "0.1.0"
+jingzhe = "0.2.0"
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 anyhow = "1"
 ```
@@ -37,7 +37,7 @@ HTTP 后端和 TLS 是独立的功能开关：
 切换为 ureq 和 Native TLS：
 
 ```toml title="Cargo.toml"
-jingzhe = { version = "0.1.0", default-features = false, features = ["ureq", "native-tls"] }
+jingzhe = { version = "0.2.0", default-features = false, features = ["ureq", "native-tls"] }
 ```
 
 `BotConfig` 构造和 `ApiClient::new` 会自动选择唯一启用的 HTTP 后端。没有后端或同时启用两个后端时，构造阶段返回包含处理建议的错误。

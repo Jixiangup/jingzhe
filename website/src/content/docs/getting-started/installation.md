@@ -15,7 +15,7 @@ Telegram Bot API documentation: <https://core.telegram.org/bots/api>.
 
 ```toml title="Cargo.toml"
 [dependencies]
-jingzhe = "0.1.0"
+jingzhe = "0.2.0"
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 anyhow = "1"
 ```
@@ -37,7 +37,7 @@ HTTP backends and TLS are independent feature flags:
 To use ureq with Native TLS:
 
 ```toml title="Cargo.toml"
-jingzhe = { version = "0.1.0", default-features = false, features = ["ureq", "native-tls"] }
+jingzhe = { version = "0.2.0", default-features = false, features = ["ureq", "native-tls"] }
 ```
 
 `BotConfig` construction and `ApiClient::new` automatically select the only enabled HTTP backend. Construction returns an actionable error when no backend is enabled or both backends are enabled.
