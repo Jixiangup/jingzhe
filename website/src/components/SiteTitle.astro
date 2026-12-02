@@ -1,0 +1,9 @@
+---
+const { siteTitle, siteTitleHref } = Astro.locals.starlightRoute;
+---
+
+<a href={siteTitleHref} class="site-title sl-flex" aria-label={siteTitle}>
+  <img class="brand-mark brand-mark-dark" src="/logo-dark.svg" alt="" width="32" height="32" />
+  <img class="brand-mark brand-mark-light" src="/logo-light.svg" alt="" width="32" height="32" />
+  <span class="brand-wordmark" translate="no">{siteTitle}</span>
+</a>

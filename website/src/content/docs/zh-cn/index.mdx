@@ -1,0 +1,62 @@
+---
+title: 惊蛰
+description: 声明式、异步、类型安全的 Rust Telegram Bot API 库。
+template: splash
+tableOfContents: false
+hero:
+  title: 用 Rust，把 Telegram Bot 写清楚。
+  tagline: 从请求到路由，保持声明式、异步和类型安全。
+  actions:
+    - text: 开始构建
+      link: /zh-cn/getting-started/installation/
+      variant: primary
+    - text: 查看 API 参考
+      link: https://docs.rs/jingzhe/0.1.0/jingzhe/
+      variant: secondary
+      attrs:
+        target: _blank
+        rel: noreferrer
+---
+
+import { Card, CardGrid, LinkCard } from '@astrojs/starlight/components';
+
+## 一套入口，覆盖请求、路由与运行
+
+惊蛰把 Telegram Bot API 请求、命令处理和消息路由整合在同一个 `Bot` 入口中。你可以只发送类型化请求，也可以使用命令宏、共享状态和类型化回调构建完整机器人。
+
+<CardGrid>
+  <Card title="声明式命令" icon="pencil">
+    用 `#[command]` 定义命令，通过 `Context` 回复消息并访问应用状态。
+  </Card>
+  <Card title="类型化 API" icon="seti:rust">
+    使用 Rust 类型构造请求、读取响应，通过 Builder 设置可选参数。
+  </Card>
+  <Card title="类型化回调" icon="puzzle">
+    用 `#[derive(CallbackData)]` 定义按钮载荷，并分发到对应处理器。
+  </Card>
+  <Card title="两种接收方式" icon="random">
+    使用支持优雅退出的长轮询，或通过可选 `webhook` feature 接入 Axum。
+  </Card>
+</CardGrid>
+
+## 当前版本
+
+当前发布版本为 **0.1.0**，面向 **Telegram Bot API 10.5**。每个方法和类型的 Rust 文档都链接到对应的 Telegram 官方说明。
+
+- [Telegram Bot API 官方文档](https://core.telegram.org/bots/api)
+- [Rust API 参考](https://docs.rs/jingzhe/0.1.0/jingzhe/)
+
+## 接下来
+
+<CardGrid>
+  <LinkCard
+    title="安装惊蛰"
+    description="添加 Rust 依赖，并选择默认的 reqwest + Rustls 或替代传输后端。"
+    href="/zh-cn/getting-started/installation/"
+  />
+  <LinkCard
+    title="运行第一个机器人"
+    description="创建 Bot Token，注册一个 /start 命令，然后用长轮询启动。"
+    href="/zh-cn/getting-started/quick-start/"
+  />
+</CardGrid>

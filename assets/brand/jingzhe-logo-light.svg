@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="惊蛰节气模块标志">
+  <rect width="512" height="512" fill="#F8F7F4"/>
+  <path d="M278.92 126.01A132 132 0 0 1 385.99 233.08" fill="none" stroke="#1F1E1C" stroke-width="14" stroke-linecap="square"/>
+  <path d="M385.99 278.92A132 132 0 0 1 278.92 385.99" fill="none" stroke="#1F1E1C" stroke-width="14" stroke-linecap="square"/>
+  <path d="M233.08 385.99A132 132 0 0 1 126.01 278.92" fill="none" stroke="#1F1E1C" stroke-width="14" stroke-linecap="square"/>
+  <path d="M126.01 233.08A132 132 0 0 1 233.08 126.01" fill="none" stroke="#1F1E1C" stroke-width="14" stroke-linecap="square"/>
+  <path d="M256.00 98.00L256.00 66.00" stroke="#1F1E1C" stroke-width="7" stroke-linecap="square"/>
+  <path d="M296.89 103.38L305.18 72.47" stroke="#1F1E1C" stroke-width="7" stroke-linecap="square"/>
+  <path d="M303.00 174.59L358.00 79.33" stroke="#A8D941" stroke-width="12" stroke-linecap="square"/>
+  <path d="M367.72 144.28L390.35 121.65" stroke="#1F1E1C" stroke-width="7" stroke-linecap="square"/>
+  <path d="M392.83 177.00L420.54 161.00" stroke="#1F1E1C" stroke-width="7" stroke-linecap="square"/>
+  <path d="M408.62 215.11L439.53 206.82" stroke="#1F1E1C" stroke-width="7" stroke-linecap="square"/>
+  <path d="M414.00 256.00L446.00 256.00" stroke="#1F1E1C" stroke-width="7" stroke-linecap="square"/>
+  <path d="M408.62 296.89L439.53 305.18" stroke="#1F1E1C" stroke-width="7" stroke-linecap="square"/>
+  <path d="M392.83 335.00L420.54 351.00" stroke="#1F1E1C" stroke-width="7" stroke-linecap="square"/>
+  <path d="M367.72 367.72L390.35 390.35" stroke="#1F1E1C" stroke-width="7" stroke-linecap="square"/>
+  <path d="M335.00 392.83L351.00 420.54" stroke="#1F1E1C" stroke-width="7" stroke-linecap="square"/>
+  <path d="M296.89 408.62L305.18 439.53" stroke="#1F1E1C" stroke-width="7" stroke-linecap="square"/>
+  <path d="M256.00 414.00L256.00 446.00" stroke="#1F1E1C" stroke-width="7" stroke-linecap="square"/>
+  <path d="M215.11 408.62L206.82 439.53" stroke="#1F1E1C" stroke-width="7" stroke-linecap="square"/>
+  <path d="M177.00 392.83L161.00 420.54" stroke="#1F1E1C" stroke-width="7" stroke-linecap="square"/>
+  <path d="M144.28 367.72L121.65 390.35" stroke="#1F1E1C" stroke-width="7" stroke-linecap="square"/>
+  <path d="M119.17 335.00L91.46 351.00" stroke="#1F1E1C" stroke-width="7" stroke-linecap="square"/>
+  <path d="M103.38 296.89L72.47 305.18" stroke="#1F1E1C" stroke-width="7" stroke-linecap="square"/>
+  <path d="M98.00 256.00L66.00 256.00" stroke="#1F1E1C" stroke-width="7" stroke-linecap="square"/>
+  <path d="M103.38 215.11L72.47 206.82" stroke="#1F1E1C" stroke-width="7" stroke-linecap="square"/>
+  <path d="M119.17 177.00L91.46 161.00" stroke="#1F1E1C" stroke-width="7" stroke-linecap="square"/>
+  <path d="M144.28 144.28L121.65 121.65" stroke="#1F1E1C" stroke-width="7" stroke-linecap="square"/>
+  <path d="M177.00 119.17L161.00 91.46" stroke="#1F1E1C" stroke-width="7" stroke-linecap="square"/>
+  <path d="M215.11 103.38L206.82 72.47" stroke="#1F1E1C" stroke-width="7" stroke-linecap="square"/>
+  <rect x="232" y="232" width="48" height="48" fill="#1F1E1C"/>
+</svg>

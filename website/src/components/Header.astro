@@ -1,0 +1,182 @@
+---
+import LanguageSelect from '@astrojs/starlight/components/LanguageSelect.astro';
+import Search from '@astrojs/starlight/components/Search.astro';
+import SiteTitle from './SiteTitle.astro';
+import SocialIcons from '@astrojs/starlight/components/SocialIcons.astro';
+import ThemeSelect from '@astrojs/starlight/components/ThemeSelect.astro';
+
+const { lang, hasSidebar } = Astro.locals.starlightRoute;
+const isChinese = lang === 'zh-CN';
+const prefix = isChinese ? '/zh-cn' : '';
+const pathname = Astro.url.pathname;
+
+const navItems: Array<{
+  label: string;
+  href: string;
+  active: boolean;
+  external?: boolean;
+}> = [
+  {
+    label: isChinese ? '文档' : 'Docs',
+    href: `${prefix}/getting-started/installation/`,
+    active: pathname.includes('/getting-started/'),
+  },
+  {
+    label: isChinese ? '指南' : 'Guide',
+    href: `${prefix}/guide/api-requests/`,
+    active: pathname.includes('/guide/'),
+  },
+  {
+    label: isChinese ? '示例' : 'Examples',
+    href: `${prefix}/reference/examples/`,
+    active: pathname.includes('/reference/'),
+  },
+  {
+    label: 'API',
+    href: 'https://docs.rs/jingzhe/0.1.0/jingzhe/',
+    external: true,
+    active: false,
+  },
+];
+---
+
+<div class:list={{ 'header-shell': true, 'has-sidebar': hasSidebar }}>
+  <SiteTitle />
+
+  <nav class="top-nav" aria-label={isChinese ? '主导航' : 'Primary navigation'}>
+    {navItems.map((item) => (
+      <a
+        href={item.href}
+        aria-current={item.active ? 'page' : undefined}
+        target={item.external ? '_blank' : undefined}
+        rel={item.external ? 'noreferrer' : undefined}
+      >
+        {item.label}
+      </a>
+    ))}
+  </nav>
+
+  <div class="header-end">
+    <div class="search-slot"><Search /></div>
+    <div class="header-social"><SocialIcons /></div>
+    <div class="header-theme"><ThemeSelect /></div>
+    <div class="header-language"><LanguageSelect /></div>
+  </div>
+</div>
+
+<style>
+  .header-shell {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: center;
+    gap: clamp(1rem, 3vw, 2.25rem);
+    width: 100%;
+    max-width: 78rem;
+    height: 100%;
+    margin-inline: auto;
+  }
+
+  .header-shell.has-sidebar {
+    max-width: 88rem;
+  }
+
+  .top-nav {
+    display: flex;
+    align-items: center;
+    gap: clamp(1rem, 2vw, 1.6rem);
+    min-width: 0;
+  }
+
+  .top-nav a {
+    position: relative;
+    color: var(--sl-color-gray-3);
+    font-size: var(--sl-text-sm);
+    font-weight: 500;
+    text-decoration: none;
+    white-space: nowrap;
+  }
+
+  .top-nav a:hover,
+  .top-nav a[aria-current='page'] {
+    color: var(--sl-color-white);
+  }
+
+  .top-nav a[aria-current='page']::after {
+    position: absolute;
+    inset-inline: 0;
+    inset-block-end: -0.55rem;
+    height: 1px;
+    background: var(--brand-accent);
+    content: '';
+  }
+
+  .header-end {
+    display: flex;
+    align-items: center;
+    gap: 0.7rem;
+    min-width: 0;
+  }
+
+  .search-slot {
+    display: flex;
+    align-items: center;
+  }
+
+  .search-slot :global(button[data-open-modal]) {
+    justify-content: center;
+    width: 2.5rem;
+    min-width: 2.5rem;
+    max-width: 2.5rem;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: var(--sl-color-gray-2);
+  }
+
+  .search-slot :global(button[data-open-modal] span),
+  .search-slot :global(button[data-open-modal] kbd) {
+    display: none !important;
+  }
+
+  .search-slot :global(button[data-open-modal]:hover) {
+    color: var(--sl-color-white);
+  }
+
+  .header-social,
+  .header-theme,
+  .header-language {
+    display: flex;
+    align-items: center;
+  }
+
+  .header-social :global(.social-icons) {
+    gap: 0.7rem;
+  }
+
+  .header-social :global(.social-icons::after) {
+    display: none;
+  }
+
+  @media (max-width: 64rem) {
+    .header-shell {
+      grid-template-columns: auto minmax(0, 1fr);
+    }
+
+    .top-nav {
+      display: none;
+    }
+  }
+
+  @media (max-width: 50rem) {
+    .header-shell,
+    .header-shell.has-sidebar {
+      max-width: 100%;
+    }
+
+    .header-social,
+    .header-theme,
+    .header-language {
+      display: none;
+    }
+  }
+</style>

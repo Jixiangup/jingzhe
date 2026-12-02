@@ -1,0 +1,272 @@
+---
+import { Code, LinkButton } from '@astrojs/starlight/components';
+import type { StarlightIcon } from '@astrojs/starlight/types';
+
+interface HeroAction {
+  attrs?: { class?: string; [key: string]: string | number | boolean | undefined };
+  icon?: { name?: StarlightIcon; html?: string };
+  link: string;
+  text: string;
+  variant?: 'primary' | 'secondary' | 'minimal';
+}
+
+interface HeroPageData {
+  title: string;
+  hero?: {
+    title?: string;
+    tagline?: string;
+    actions?: HeroAction[];
+  };
+}
+
+const { lang } = Astro.locals.starlightRoute;
+const data = Astro.locals.starlightRoute.entry.data as HeroPageData;
+const isChinese = lang === 'zh-CN';
+const { title = data.title, tagline, actions = [] } = data.hero || {};
+
+const quickStartCode = isChinese
+  ? `use jingzhe::{Bot, Context, command};
+
+#[command(description = "开始使用")]
+async fn start(context: Context) -> anyhow::Result<()> {
+    context.reply("你好，欢迎使用惊蛰！").await?;
+    Ok(())
+}
+
+#[tokio::main]
+async fn main() -> anyhow::Result<()> {
+    Bot::new(token)?
+        .command(start)
+        .run_polling()
+        .await?;
+
+    Ok(())
+}`
+  : `use jingzhe::{Bot, Context, command};
+
+#[command(description = "Start")]
+async fn start(context: Context) -> anyhow::Result<()> {
+    context.reply("Hello from Jingzhe!").await?;
+    Ok(())
+}
+
+#[tokio::main]
+async fn main() -> anyhow::Result<()> {
+    Bot::new(token)?
+        .command(start)
+        .run_polling()
+        .await?;
+
+    Ok(())
+}`;
+
+const kicker = isChinese
+  ? '类型安全的 Rust × Telegram Bot API'
+  : 'Type-safe Rust × Telegram Bot API';
+
+---
+
+<section class="graphite-hero" aria-labelledby="_top">
+  <div class="hero-grid">
+    <div class="hero-copy">
+      <p class="hero-kicker">
+        <span class="hero-signal" aria-hidden="true"></span>
+        {kicker}
+      </p>
+
+      <h1
+        id="_top"
+        data-page-title
+        class:list={{ 'hero-title-zh': isChinese }}
+        set:html={title}
+      ></h1>
+
+      {tagline && <div class="hero-tagline" set:html={tagline} />}
+
+      {actions.length > 0 && (
+        <div class="hero-actions">
+          {actions.map(
+            ({
+              attrs: { class: className, ...attrs } = {},
+              icon,
+              link: href,
+              text,
+              variant,
+            }) => (
+              <LinkButton
+                href={href}
+                variant={variant}
+                icon={icon?.name}
+                class:list={[className]}
+                {...attrs}
+              >
+                {text}
+                {icon?.html && <Fragment set:html={icon.html} />}
+              </LinkButton>
+            )
+          )}
+        </div>
+      )}
+    </div>
+
+    <div class="hero-code" data-pagefind-ignore>
+      <Code code={quickStartCode} lang="rust" title="src/main.rs" />
+    </div>
+  </div>
+
+</section>
+
+<style>
+  .graphite-hero {
+    position: relative;
+    isolation: isolate;
+    margin-bottom: clamp(4rem, 8vw, 7rem);
+    padding-block: clamp(4.5rem, 8vw, 7.5rem) clamp(2rem, 4vw, 3rem);
+  }
+
+  .graphite-hero::before {
+    position: absolute;
+    z-index: -1;
+    inset: -2rem -12% auto;
+    height: 31rem;
+    background-image:
+      linear-gradient(to right, color-mix(in srgb, var(--sl-color-white) 6%, transparent) 1px, transparent 1px),
+      linear-gradient(to bottom, color-mix(in srgb, var(--sl-color-white) 6%, transparent) 1px, transparent 1px);
+    background-size: 4rem 4rem;
+    mask-image: linear-gradient(to bottom, black 10%, transparent 92%);
+    content: '';
+    pointer-events: none;
+  }
+
+  .hero-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 0.52fr) minmax(0, 0.48fr);
+    gap: 2rem;
+    align-items: start;
+  }
+
+  .hero-copy {
+    min-width: 0;
+  }
+
+  .hero-kicker {
+    display: flex;
+    width: fit-content;
+    align-items: center;
+    gap: 0.6rem;
+    margin: 0 0 1.8rem;
+    padding: 0.38rem 0.7rem;
+    border: 1px solid var(--sl-color-hairline-light);
+    background: color-mix(in srgb, var(--sl-color-bg) 80%, transparent);
+    color: var(--sl-color-gray-2);
+    font-size: var(--sl-text-xs);
+    font-weight: 600;
+  }
+
+  .hero-signal {
+    width: 0.42rem;
+    height: 0.42rem;
+    background: var(--brand-accent);
+    box-shadow: 0 0 0 0.24rem color-mix(in srgb, var(--brand-accent) 12%, transparent);
+  }
+
+  h1 {
+    max-width: 100%;
+    margin: 0;
+    color: var(--sl-color-white);
+    font-size: clamp(3.2rem, 5.2vw, 5rem);
+    font-weight: 600;
+    line-height: 1.02;
+    letter-spacing: -0.05em;
+    text-wrap: balance;
+  }
+
+  .hero-title-zh {
+    font-size: clamp(2rem, 3vw, 2.6rem);
+    line-height: 1.12;
+    letter-spacing: -0.045em;
+    white-space: nowrap;
+  }
+
+  .hero-tagline {
+    max-width: 34rem;
+    max-width: 36rem;
+    margin-top: 1.7rem;
+    color: var(--sl-color-white);
+    font-size: clamp(1.2rem, 1.9vw, 1.5rem);
+    font-weight: 500;
+    line-height: 1.5;
+    text-wrap: balance;
+  }
+
+  .hero-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.75rem;
+    margin-top: 2.35rem;
+  }
+
+  .hero-actions :global(a) {
+    min-height: 2.8rem;
+    padding-inline: 1.2rem;
+    border-radius: 0;
+    font-weight: 600;
+  }
+
+  .hero-code {
+    width: 100%;
+    margin-top: 0.05rem;
+    max-width: 100%;
+    min-width: 0;
+    overflow: hidden;
+  }
+
+  .hero-code :global(.expressive-code) {
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    margin: 0;
+  }
+
+  .hero-code :global(.expressive-code figure) {
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    box-shadow: none;
+  }
+
+  .hero-code :global(.expressive-code pre) {
+    max-width: 100%;
+    overflow-x: auto;
+  }
+
+  @media (max-width: 60rem) {
+    .hero-grid {
+      grid-template-columns: 1fr;
+    }
+
+    .hero-code {
+      max-width: 42rem;
+    }
+  }
+
+  @media (max-width: 40rem) {
+    .graphite-hero {
+      padding-top: 2.5rem;
+    }
+
+    h1 {
+      font-size: clamp(2.9rem, 13vw, 4.1rem);
+    }
+
+    .hero-title-zh {
+      font-size: clamp(2.35rem, 8.5vw, 3.4rem);
+      white-space: normal;
+    }
+
+    .hero-tagline {
+      font-size: 1.2rem;
+    }
+
+  }
+</style>

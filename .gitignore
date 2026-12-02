@@ -2,3 +2,7 @@
 .env
 .env.*
 !.env.example
+/website/node_modules/
+/website/dist/
+/website/.astro/
+.DS_Store

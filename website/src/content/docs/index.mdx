@@ -1,0 +1,62 @@
+---
+title: Jingzhe
+description: Declarative, async, type-safe Rust Telegram Bot API library.
+template: splash
+tableOfContents: false
+hero:
+  title: Build Telegram bots with Rust, clearly.
+  tagline: Declarative, async, and type-safe from request to route.
+  actions:
+    - text: Start building
+      link: /getting-started/installation/
+      variant: primary
+    - text: View API reference
+      link: https://docs.rs/jingzhe/0.1.0/jingzhe/
+      variant: secondary
+      attrs:
+        target: _blank
+        rel: noreferrer
+---
+
+import { Card, CardGrid, LinkCard } from '@astrojs/starlight/components';
+
+## One entry point for requests, routing, and runtime
+
+Jingzhe combines Telegram Bot API requests, command handling, and message routing behind the same `Bot` entry point. Send typed requests directly, or build a complete bot with command macros, shared state, and typed callbacks.
+
+<CardGrid>
+  <Card title="Declarative commands" icon="pencil">
+    Define commands with `#[command]`, then reply and access application state through `Context`.
+  </Card>
+  <Card title="Typed API" icon="seti:rust">
+    Build requests and read responses with Rust types. Optional parameters use builders.
+  </Card>
+  <Card title="Typed callbacks" icon="puzzle">
+    Define callback payloads with `#[derive(CallbackData)]` and route each action to a handler.
+  </Card>
+  <Card title="Two update modes" icon="random">
+    Use long polling with graceful shutdown, or opt into an Axum webhook with the `webhook` feature.
+  </Card>
+</CardGrid>
+
+## Current version
+
+The current release is **0.1.0**, targeting **Telegram Bot API 10.5**. Every Rust method and type links to the corresponding Telegram documentation.
+
+- [Telegram Bot API documentation](https://core.telegram.org/bots/api)
+- [Rust API reference](https://docs.rs/jingzhe/0.1.0/jingzhe/)
+
+## Next steps
+
+<CardGrid>
+  <LinkCard
+    title="Install Jingzhe"
+    description="Add the Rust dependency and choose the default reqwest + Rustls stack or another transport backend."
+    href="/getting-started/installation/"
+  />
+  <LinkCard
+    title="Run your first bot"
+    description="Create a bot token, register a /start command, and run it with long polling."
+    href="/getting-started/quick-start/"
+  />
+</CardGrid>

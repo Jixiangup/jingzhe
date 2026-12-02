@@ -1,0 +1,61 @@
+# 惊蛰
+
+[English](README.md) · [简体中文](README.zh-CN.md)
+
+声明式、异步、类型安全的 Rust Telegram Bot API 库。
+
+惊蛰将类型化 API 请求、命令路由和更新处理整合在同一个 `Bot` 入口中，面向 **Telegram Bot API 10.5**。
+
+## 文档
+
+- [官网文档](https://jingzhe.liujixiang.me/zh-cn/) · [文档源码](website/)
+- [Rust API 参考](https://docs.rs/jingzhe/0.1.0/jingzhe/)
+- [示例](crates/jingzhe/examples/)
+- [贡献指南](CONTRIBUTING.md)
+- [Telegram Bot API 官方文档](https://core.telegram.org/bots/api)
+
+## 安装
+
+```sh
+cargo add jingzhe
+cargo add tokio --features macros,rt-multi-thread
+cargo add anyhow
+```
+
+默认启用 `reqwest` 与 `rustls-tls`。其他 HTTP 后端和 TLS 配置见[安装文档](website/src/content/docs/zh-cn/getting-started/installation.md)。
+
+## 最小机器人
+
+```rust
+use anyhow::{Context as _, Result};
+use jingzhe::{Bot, Context, command};
+
+#[command(description = "开始使用")]
+async fn start(context: Context) -> Result<()> {
+    context.reply("你好，欢迎使用惊蛰！").await?;
+    Ok(())
+}
+
+#[tokio::main]
+async fn main() -> Result<()> {
+    let token = std::env::var("TELEGRAM_BOT_TOKEN")
+        .context("请设置 TELEGRAM_BOT_TOKEN，可从 @BotFather 获取 Bot Token")?;
+
+    Bot::new(token)?.command(start).run_polling().await?;
+    Ok(())
+}
+```
+
+运行 `cargo run`，然后在 Telegram 中向机器人发送 `/start`。
+
+## 开发
+
+```sh
+cargo test --workspace --all-features
+
+cd website
+bun install
+bun run dev
+```
+
+本项目采用 [MIT 许可证](LICENSE)。
