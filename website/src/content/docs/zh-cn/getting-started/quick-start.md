@@ -55,5 +55,6 @@ cargo run
 ## 下一步
 
 - 使用 [API 请求](/zh-cn/guide/api-requests/) 直接调用任意内置 Telegram 方法。
-- 使用 [命令与事件](/zh-cn/guide/commands/) 注册命令、订阅类型化更新字段并共享应用状态。
+- 使用 [命令与状态](/zh-cn/guide/commands/) 注册命令并共享应用状态。
+- 使用 [类型化事件](/zh-cn/guide/events/) 订阅消息、内联查询、按钮回调、支付、投票及其他更新字段。
 - 使用 [键盘与回调](/zh-cn/guide/keyboards/) 添加内联按钮和类型化回调。

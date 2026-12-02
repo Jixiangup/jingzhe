@@ -35,6 +35,8 @@ async fn inline_query(
 
 未知扩展字段、未建模事件仍可通过主库的 `.on_event(...)` 或 `.on_update(...)` 处理。
 
+完整事件目录、路由优先级、`allowed_updates` 和权限要求见[类型化事件指南](https://jingzhe.liujixiang.me/zh-cn/guide/events/)。
+
 官方文档：[Update](https://core.telegram.org/bots/api#update)、[Getting updates](https://core.telegram.org/bots/api#getting-updates)、[InlineQuery](https://core.telegram.org/bots/api#inlinequery)。
 
 ## 回调数据派生宏

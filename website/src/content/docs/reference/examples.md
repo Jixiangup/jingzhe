@@ -8,6 +8,7 @@ Repository examples live in [`crates/jingzhe/examples`](https://github.com/Jixia
 | Example | Coverage |
 | --- | --- |
 | [`get_me`](https://github.com/Jixiangup/jingzhe/blob/main/crates/jingzhe/examples/get_me.rs) | Bot information and the smallest API request |
+| [`events`](https://github.com/Jixiangup/jingzhe/blob/main/crates/jingzhe/examples/events.rs) | Typed message, inline-query, and callback-query event handlers |
 | [`polling`](https://github.com/Jixiangup/jingzhe/blob/main/crates/jingzhe/examples/polling.rs) | Commands, shared state, message handling, and typed button callbacks |
 | [`files`](https://github.com/Jixiangup/jingzhe/blob/main/crates/jingzhe/examples/files.rs) | Uploading, downloading, and reusing Telegram files |
 | [`full_api`](https://github.com/Jixiangup/jingzhe/blob/main/crates/jingzhe/examples/full_api.rs) | Typed event macros, rich messages, Widgets, and Inline Mode |
@@ -20,6 +21,7 @@ Regular examples:
 
 ```sh title="Terminal"
 cargo run -p jingzhe --example get_me
+cargo run -p jingzhe --example events
 cargo run -p jingzhe --example polling
 cargo run -p jingzhe --example files
 cargo run -p jingzhe --example full_api

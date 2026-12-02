@@ -139,7 +139,9 @@ fn inline_bot(token: String) -> jingzhe::Result<Bot> {
 
 事件路由直接借用并克隆对应字段，不经过 JSON 往返转换。类型化事件处理器优先于命令、普通消息和回调路由；同一字段只能注册一次。注册 `message` 会接管新消息，包括其中的命令；未知扩展事件可以通过 `serde_json::Value` 接收。
 
-运行 `cargo run -p jingzhe --example full_api` 可体验类型化消息、富消息、Widgets 与 Inline Mode；Inline Mode 需要先在 BotFather 中启用。
+完整事件目录、路由优先级、`allowed_updates` 和权限要求见[类型化事件指南](https://jingzhe.liujixiang.me/zh-cn/guide/events/)。
+
+运行 `cargo run -p jingzhe --example events` 可体验消息、Inline Query 与按钮回调的类型化事件处理器。运行 `cargo run -p jingzhe --example full_api` 可体验富消息、Widgets 与 Inline Mode；Inline Mode 需要先在 BotFather 中启用。
 
 ## Context、State 与命令
 

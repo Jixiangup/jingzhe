@@ -76,7 +76,7 @@ fn inline_bot(token: String) -> jingzhe::Result<Bot> {
 }
 ```
 
-`UpdateEvent` 标记为 `#[non_exhaustive]`，覆盖当前已建模的全部 Telegram 更新字段。详细说明见[命令与事件指南](https://jingzhe.liujixiang.me/zh-cn/guide/commands/#类型化事件)。
+`UpdateEvent` 标记为 `#[non_exhaustive]`，覆盖当前已建模的全部 Telegram 更新字段。完整事件目录、路由规则和投递要求见[类型化事件指南](https://jingzhe.liujixiang.me/zh-cn/guide/events/)。
 
 ## 开发
 

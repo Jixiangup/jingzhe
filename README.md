@@ -76,7 +76,7 @@ fn inline_bot(token: String) -> jingzhe::Result<Bot> {
 }
 ```
 
-`UpdateEvent` is `#[non_exhaustive]` and covers all currently modeled Telegram update fields. See the [commands and events guide](https://jingzhe.liujixiang.me/guide/commands/#typed-events) for details.
+`UpdateEvent` is `#[non_exhaustive]` and covers all currently modeled Telegram update fields. See the [typed events guide](https://jingzhe.liujixiang.me/guide/events/) for the complete catalog, routing rules, and delivery requirements.
 
 ## Development
 

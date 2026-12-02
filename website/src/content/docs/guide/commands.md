@@ -1,6 +1,6 @@
 ---
-title: Commands and events
-description: Build bots with command macros, typed events, Context, shared state, and routing rules.
+title: Commands and state
+description: Build bots with command macros, Context, shared state, and routing rules.
 ---
 
 ## Define commands
@@ -27,38 +27,7 @@ async fn open_settings(context: Context<AppState>) -> anyhow::Result<()> {
 
 Command names default to the function name and can be overridden with `name = "settings"`. If no description is provided, the command name is used. Names, descriptions, and signatures are checked at compile time.
 
-## Typed events
-
-Use `#[event(UpdateEvent::InlineQuery)]` to bind an event field to its model type at compile time. Register the generated definition with `.event(...)`; no global scanning or network access occurs.
-
-```rust
-use jingzhe::{
-    AnswerInlineQuery, Bot, Context, InlineQuery, InlineQueryResultArticle,
-    InputTextMessageContent, UpdateEvent, event,
-};
-
-#[event(UpdateEvent::InlineQuery)]
-async fn inline_query(
-    context: Context,
-    query: InlineQuery,
-) -> anyhow::Result<()> {
-    let result = InlineQueryResultArticle::new(
-        "result-1",
-        "Reply",
-        InputTextMessageContent::new(query.query),
-    );
-    context
-        .request(AnswerInlineQuery::new(query.id, vec![result.into()]))
-        .await?;
-    Ok(())
-}
-
-fn inline_bot(token: String) -> jingzhe::Result<Bot> {
-    Ok(Bot::new(token)?.event(inline_query))
-}
-```
-
-`UpdateEvent` covers all currently modeled `Update` fields and is `#[non_exhaustive]`, so future Telegram events can be added without breaking downstream exhaustive matches. The lower-level `.on_event(...)` remains available for unknown extension fields.
+For message, inline-query, callback-query, payment, poll, and other update fields, see [typed events](/guide/events/).
 
 ## Register and start
 

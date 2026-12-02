@@ -8,6 +8,7 @@ description: 从最小请求到完整路由、文件、Webhook 与 Axum 集成�
 | 示例 | 内容 |
 | --- | --- |
 | [`get_me`](https://github.com/Jixiangup/jingzhe/blob/main/crates/jingzhe/examples/get_me.rs) | 查询机器人信息，了解最小 API 请求 |
+| [`events`](https://github.com/Jixiangup/jingzhe/blob/main/crates/jingzhe/examples/events.rs) | 类型化消息、内联查询和按钮回调事件处理器 |
 | [`polling`](https://github.com/Jixiangup/jingzhe/blob/main/crates/jingzhe/examples/polling.rs) | 命令、共享状态、消息处理与类型化按钮回调 |
 | [`files`](https://github.com/Jixiangup/jingzhe/blob/main/crates/jingzhe/examples/files.rs) | 上传、下载与复用 Telegram 文件 |
 | [`full_api`](https://github.com/Jixiangup/jingzhe/blob/main/crates/jingzhe/examples/full_api.rs) | 类型化事件宏、富消息、Widgets 与 Inline Mode |
@@ -20,6 +21,7 @@ description: 从最小请求到完整路由、文件、Webhook 与 Axum 集成�
 
 ```sh title="终端"
 cargo run -p jingzhe --example get_me
+cargo run -p jingzhe --example events
 cargo run -p jingzhe --example polling
 cargo run -p jingzhe --example files
 cargo run -p jingzhe --example full_api

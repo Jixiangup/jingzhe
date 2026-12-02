@@ -1,6 +1,6 @@
 ---
-title: 命令与事件
-description: 使用命令宏、类型化事件、Context、共享状态和路由规则构建机器人。
+title: 命令与状态
+description: 使用命令宏、Context、共享状态和路由规则构建机器人。
 ---
 
 ## 定义命令
@@ -27,38 +27,7 @@ async fn open_settings(context: Context<AppState>) -> anyhow::Result<()> {
 
 命令名称默认来自函数名，可用 `name = "settings"` 覆盖；说明缺省时使用命令名。名称、说明和签名在编译时校验。
 
-## 类型化事件
-
-使用 `#[event(UpdateEvent::InlineQuery)]` 在编译期把事件字段和模型类型绑定起来，再通过 `.event(...)` 注册生成的处理器定义；不会扫描全局函数或访问网络。
-
-```rust
-use jingzhe::{
-    AnswerInlineQuery, Bot, Context, InlineQuery, InlineQueryResultArticle,
-    InputTextMessageContent, UpdateEvent, event,
-};
-
-#[event(UpdateEvent::InlineQuery)]
-async fn inline_query(
-    context: Context,
-    query: InlineQuery,
-) -> anyhow::Result<()> {
-    let result = InlineQueryResultArticle::new(
-        "result-1",
-        "回复",
-        InputTextMessageContent::new(query.query),
-    );
-    context
-        .request(AnswerInlineQuery::new(query.id, vec![result.into()]))
-        .await?;
-    Ok(())
-}
-
-fn inline_bot(token: String) -> jingzhe::Result<Bot> {
-    Ok(Bot::new(token)?.event(inline_query))
-}
-```
-
-`UpdateEvent` 覆盖当前已建模的全部 `Update` 字段，并标记为 `#[non_exhaustive]`，未来新增 Telegram 事件时不会破坏外部穷尽匹配。未知扩展字段仍可使用底层的 `.on_event(...)` 处理。
+消息、内联查询、按钮回调、支付、投票及其他更新字段见[类型化事件](/zh-cn/guide/events/)。
 
 ## 注册与启动
 

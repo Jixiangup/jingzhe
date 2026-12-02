@@ -171,7 +171,6 @@ fn expand_command(
 }
 
 struct EventSpec {
-    variant: Ident,
     field: Ident,
     boxed: bool,
 }
@@ -229,7 +228,6 @@ fn event_spec(path: &syn::Path) -> syn::Result<EventSpec> {
     };
 
     Ok(EventSpec {
-        variant: variant.ident.clone(),
         field: Ident::new(field, variant.ident.span()),
         boxed,
     })
@@ -287,7 +285,6 @@ fn expand_event(mut function: ItemFn, path: &syn::Path) -> syn::Result<TokenStre
     function.sig.ident = implementation.clone();
     function.vis = syn::Visibility::Inherited;
     let library = library_path();
-    let variant = spec.variant;
     let field = spec.field;
     let field_name = LitStr::new(&field.to_string(), field.span());
     let extraction = if spec.boxed {
@@ -302,7 +299,7 @@ fn expand_event(mut function: ItemFn, path: &syn::Path) -> syn::Result<TokenStre
         #(#attributes)*
         #[allow(non_upper_case_globals)]
         #visibility const #identifier: #library::EventDefinition<#state> =
-            #library::EventDefinition::new(#library::UpdateEvent::#variant, |context| {
+            #library::EventDefinition::new(#path, |context| {
                 ::std::boxed::Box::pin(async move {
                     let event: #event_type = #extraction.ok_or_else(|| #library::Error::Operation {
                         operation: "提取类型化事件",
