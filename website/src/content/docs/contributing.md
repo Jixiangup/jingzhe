@@ -16,6 +16,7 @@ Remove bot tokens, webhook secrets, and proxy credentials from logs and configur
 | `crates/jingzhe` | `jingzhe` | API requests, models, client, routing, and runtime |
 | `crates/http` | `jingzhe-http` | HTTP backends, TLS, proxies, multipart, and streaming responses |
 | `crates/macros` | `jingzhe-macros` | `command`, `event`, and `CallbackData` procedural macros |
+| `examples` | - | Runnable integrations for routing, files, Webhooks, Axum, and PostgreSQL |
 | `website` | `jingzhe-website` | Astro + Starlight documentation site |
 
 ## Validate Rust changes

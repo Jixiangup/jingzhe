@@ -9,6 +9,7 @@ description = "惊蛰：声明式、异步、类型安全的 Rust Telegram Bot A
 readme = "README.md"
 keywords = ["telegram", "bot", "async", "bot-api"]
 categories = ["api-bindings", "asynchronous"]
+autoexamples = false
 
 [package.metadata.docs.rs]
 all-features = true
@@ -41,6 +42,7 @@ webhook = ["dep:axum", "dep:subtle"]
 reqwest.workspace = true
 anyhow.workspace = true
 dotenvy.workspace = true
+sqlx.workspace = true
 tempfile.workspace = true
 tokio.workspace = true
 toml.workspace = true
@@ -53,9 +55,35 @@ wiremock.workspace = true
 workspace = true
 
 [[example]]
+name = "get_me"
+path = "../../examples/get_me.rs"
+
+[[example]]
+name = "events"
+path = "../../examples/events.rs"
+
+[[example]]
+name = "polling"
+path = "../../examples/polling.rs"
+
+[[example]]
+name = "files"
+path = "../../examples/files.rs"
+
+[[example]]
+name = "full_api"
+path = "../../examples/full_api.rs"
+
+[[example]]
+name = "postgres"
+path = "../../examples/postgres.rs"
+
+[[example]]
 name = "webhook"
+path = "../../examples/webhook.rs"
 required-features = ["webhook"]
 
 [[example]]
 name = "axum_integration"
+path = "../../examples/axum_integration.rs"
 required-features = ["webhook"]

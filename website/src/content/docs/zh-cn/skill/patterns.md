@@ -20,7 +20,7 @@ async fn start(context: Context<AppState>) -> anyhow::Result<()> {
     Ok(())
 }
 
-let bot = Bot::new(token)?
+let bot = Bot::new(BotConfig::new(token))?
     .state(AppState { greeting: "欢迎使用".into() })
     .command(start);
 ```

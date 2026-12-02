@@ -6,7 +6,7 @@ description: 运行顺序处理、可优雅退出的 Telegram 更新接收器。
 ## 启动
 
 ```rust
-Bot::new(token)?.command(start).run_polling().await?;
+Bot::new(BotConfig::new(token))?.command(start).run_polling().await?;
 ```
 
 `run_polling()` 监听 Ctrl-C。需要自定义退出信号时使用：
@@ -31,6 +31,8 @@ cargo run -p jingzhe --example polling
 - `allowed_updates`
 
 本库将等待时间限制为 0–50 秒，批量为 1–100。长轮询 HTTP 超时至少为等待时间加 10 秒，避免默认请求超时截断正常等待。
+
+拉取更新前，运行器会校验已注册处理器并应用 `CommandMenuPolicy`。默认 `BestEffort` 会发布已注册命令、记录发布失败并继续运行；`Required` 会在失败时阻止启动，`Disabled` 会关闭自动发布。
 
 ## 处理顺序
 

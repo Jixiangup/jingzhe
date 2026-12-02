@@ -30,7 +30,7 @@ description: 安装官方 skill，并让 AI 编码助手以先验证后交付的
 
 ```rust
 use anyhow::{Context as _, Result};
-use jingzhe::{Bot, Context as BotContext, command};
+use jingzhe::{Bot, BotConfig, Context as BotContext, command};
 
 #[command(description = "开始使用")]
 async fn start(context: BotContext) -> Result<()> {
@@ -41,13 +41,14 @@ async fn start(context: BotContext) -> Result<()> {
 #[tokio::main]
 async fn main() -> Result<()> {
     let token = std::env::var("TELEGRAM_BOT_TOKEN").context("请设置 TELEGRAM_BOT_TOKEN")?;
-    let bot = Bot::new(token)?.command(start);
+    let bot = Bot::new(BotConfig::new(token))?.command(start);
 
-    bot.publish_commands().await?;
     bot.run_polling().await?;
     Ok(())
 }
 ```
+
+存在已注册命令时，`run_polling` 默认使用 `CommandMenuPolicy::BestEffort` 发布命令菜单；发布失败只记录日志并继续轮询。需要改变行为时使用 `CommandMenuPolicy::Required` 或 `CommandMenuPolicy::Disabled`。
 
 不要因为使用了通用 AI 编码助手，就额外添加 LLM provider、会话运行时或无关抽象。这个 skill 的目标是正确使用 `jingzhe`。
 

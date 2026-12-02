@@ -24,14 +24,14 @@ jingzhe = { version = "0.1.0", default-features = false, features = ["ureq", "na
 | `rustls-tls` | Enable Rustls for the selected backend | Yes |
 | `native-tls` | Enable Native TLS for the selected backend | No |
 
-When exactly one HTTP backend is enabled, `Bot::new(token)` selects it automatically. Construction fails when no backend or both backends are enabled.
+When exactly one HTTP backend is enabled, `BotConfig::new(token)` selects it automatically. Construction fails when no backend or both backends are enabled.
 
 Select a backend explicitly:
 
 ```rust
-use jingzhe::{Bot, HttpBackend};
+use jingzhe::{Bot, BotConfig, HttpBackend};
 
-let bot = Bot::with_backend(token, HttpBackend::Reqwest)?;
+let bot = Bot::new(BotConfig::new(token).backend(HttpBackend::Reqwest))?;
 ```
 
 Selecting a backend that was not compiled returns an error. With both backends compiled and an explicit choice, `tracing` suggests disabling the unused feature. Query the active backend with `bot.client().backend()`.
@@ -63,11 +63,11 @@ export HTTPS_PROXY=http://127.0.0.1:7890
 Proxy settings can also be configured explicitly:
 
 ```rust
-let bot = bot.proxy_url("http://127.0.0.1:7890")?;
-let bot = bot.proxy_url_with_bypass(proxy, bypass)?;
-let bot = bot.no_proxy();
+let config = BotConfig::new(token)
+    .proxy_url_with_bypass("http://127.0.0.1:7890", "localhost");
+let bot = Bot::new(config)?;
 ```
 
-Explicit proxies currently support HTTP/HTTPS only; SOCKS is not enabled. `NO_PROXY` matching rules are interpreted by the selected backend.
+Use `proxy_url(...)` when no bypass list is needed, or `no_proxy()` to disable environment and system proxies. Explicit proxies currently support HTTP/HTTPS only; SOCKS is not enabled. `NO_PROXY` matching rules are interpreted by the selected backend.
 
 See the complete transport reference in [`crates/http/README.md`](https://github.com/Jixiangup/jingzhe/blob/main/crates/http/README.md).

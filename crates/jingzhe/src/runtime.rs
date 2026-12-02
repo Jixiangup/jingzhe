@@ -9,7 +9,10 @@ use std::{
 use thiserror::Error;
 use tracing::{debug, error, info, warn};
 
-use crate::{Bot, Error as LibraryError, GetUpdates, GetWebhookInfo, HandlerFailure, Request};
+use crate::{
+    Bot, CommandMenuPolicy, Error as LibraryError, GetUpdates, GetWebhookInfo, HandlerFailure,
+    Request,
+};
 
 #[cfg(feature = "webhook")]
 mod webhook;
@@ -135,7 +138,7 @@ impl<State: Send + Sync + 'static> Bot<State> {
         self,
         shutdown: impl Future<Output = io::Result<()>>,
     ) -> Result<(), RunError> {
-        self.validate()?;
+        self.prepare_to_run().await?;
         let config = self.polling.clone();
         let mut offset = config.offset;
         let mut validation = GetUpdates::new()
@@ -210,6 +213,34 @@ impl<State: Send + Sync + 'static> Bot<State> {
 
                 self.process_update(update).await?;
                 offset = Some(next);
+            }
+        }
+    }
+
+    pub(crate) async fn prepare_to_run(&self) -> Result<(), RunError> {
+        self.validate()?;
+
+        if self.router.commands.is_empty()
+            || self.command_menu_policy == CommandMenuPolicy::Disabled
+        {
+            return Ok(());
+        }
+
+        match self.command_menu_policy {
+            CommandMenuPolicy::Disabled => Ok(()),
+            CommandMenuPolicy::BestEffort => match self.publish_commands().await {
+                Ok(_) => Ok(()),
+                Err(error) => {
+                    warn!(
+                        error = %self.client.redact(error.to_string()),
+                        "命令菜单发布失败，继续启动运行器"
+                    );
+                    Ok(())
+                }
+            },
+            CommandMenuPolicy::Required => {
+                self.publish_commands().await?;
+                Ok(())
             }
         }
     }

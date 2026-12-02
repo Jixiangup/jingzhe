@@ -7,7 +7,7 @@ mod support;
 
 use std::{error::Error as StandardError, time::Duration};
 
-use jingzhe::{Bot, BotFullInfo, Error, GetMe, Method, Request};
+use jingzhe::{Bot, BotConfig, BotFullInfo, Error, GetMe, Method, Request};
 use serde::{Serialize, Serializer};
 use serde_json::{Value, json};
 use wiremock::{
@@ -50,7 +50,11 @@ async fn mock_response(response: ResponseTemplate) -> Result<(MockServer, Bot), 
         .expect(1)
         .mount(&server)
         .await;
-    let bot = Bot::with_api_url_and_backend(TOKEN, &server.uri(), support::backend())?;
+    let bot = Bot::new(
+        BotConfig::new(TOKEN)
+            .api_url(server.uri())
+            .backend(support::backend()),
+    )?;
     Ok((server, bot))
 }
 
@@ -238,10 +242,10 @@ async fn api_url_preserves_path_prefix() -> TestResult {
         .mount(&server)
         .await;
     for suffix in ["/telegram", "/telegram/"] {
-        let bot = Bot::with_api_url_and_backend(
-            TOKEN,
-            &format!("{}{suffix}", server.uri()),
-            support::backend(),
+        let bot = Bot::new(
+            BotConfig::new(TOKEN)
+                .api_url(format!("{}{suffix}", server.uri()))
+                .backend(support::backend()),
         )?;
         bot.request(GetMe::new()).await?;
     }
@@ -260,7 +264,7 @@ fn invalid_configuration_is_rejected_without_exposing_input() -> TestResult {
         "123:invalid secret",
     ] {
         assert!(matches!(
-            Bot::with_backend(token, support::backend()),
+            Bot::new(BotConfig::new(token).backend(support::backend())),
             Err(Error::InvalidParameter { .. })
         ));
     }
@@ -272,15 +276,26 @@ fn invalid_configuration_is_rejected_without_exposing_input() -> TestResult {
         "http://localhost/#secret",
     ] {
         assert!(matches!(
-            Bot::with_api_url_and_backend(TOKEN, url, support::backend()),
+            Bot::new(
+                BotConfig::new(TOKEN)
+                    .api_url(url)
+                    .backend(support::backend())
+            ),
             Err(Error::InvalidParameter { .. })
         ));
     }
     assert!(matches!(
-        Bot::with_backend(TOKEN, support::backend())?.request_timeout(Duration::ZERO),
+        Bot::new(BotConfig::new(TOKEN).backend(support::backend()))?
+            .request_timeout(Duration::ZERO),
         Err(Error::InvalidParameter { .. })
     ));
-    assert!(!format!("{:?}", Bot::with_backend(TOKEN, support::backend())?).contains(TOKEN));
+    assert!(
+        !format!(
+            "{:?}",
+            Bot::new(BotConfig::new(TOKEN).backend(support::backend()))?
+        )
+        .contains(TOKEN)
+    );
     Ok(())
 }
 
@@ -317,7 +332,11 @@ async fn encoding_errors_propagate_before_sending() -> TestResult {
         const METHOD: Method = Method::GetMe;
     }
     let server = MockServer::start().await;
-    let bot = Bot::with_api_url_and_backend(TOKEN, &server.uri(), support::backend())?;
+    let bot = Bot::new(
+        BotConfig::new(TOKEN)
+            .api_url(server.uri())
+            .backend(support::backend()),
+    )?;
     let error = bot
         .request(InvalidRequest)
         .await
@@ -344,7 +363,11 @@ async fn invalid_custom_method_is_rejected_before_sending() -> TestResult {
         const METHOD: Method = Method::Custom("../getMe");
     }
     let server = MockServer::start().await;
-    let bot = Bot::with_api_url_and_backend(TOKEN, &server.uri(), support::backend())?;
+    let bot = Bot::new(
+        BotConfig::new(TOKEN)
+            .api_url(server.uri())
+            .backend(support::backend()),
+    )?;
     assert!(matches!(
         bot.request(InvalidMethod {}).await,
         Err(Error::InvalidParameter { .. })
@@ -364,8 +387,11 @@ async fn network_errors_do_not_retain_the_token_url() -> TestResult {
     let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
     let address = listener.local_addr()?;
     drop(listener);
-    let bot =
-        Bot::with_api_url_and_backend(TOKEN, &format!("http://{address}"), support::backend())?;
+    let bot = Bot::new(
+        BotConfig::new(TOKEN)
+            .api_url(format!("http://{address}"))
+            .backend(support::backend()),
+    )?;
     let error = bot
         .request(GetMe::new())
         .await

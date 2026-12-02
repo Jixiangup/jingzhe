@@ -10,7 +10,7 @@ mod proxy_support;
 
 use std::{env, process::Command, time::Duration};
 
-use jingzhe::{Bot, Error, GetMe};
+use jingzhe::{Bot, BotConfig, Error, GetMe};
 use serde_json::{Value, json};
 use wiremock::{
     Mock, MockServer, ResponseTemplate,
@@ -36,8 +36,12 @@ async fn explicit_http_proxy_transports_the_request() -> anyhow::Result<()> {
     let proxy_connection = proxy_support::ProxyAdapter::start(&proxy).await?;
     proxy_response(&proxy).await?;
 
-    let bot = Bot::with_api_url_and_backend(TOKEN, "http://telegram.invalid", support::backend())?
-        .proxy_url_with_bypass(proxy_connection.uri(), "")?;
+    let bot = Bot::new(
+        BotConfig::new(TOKEN)
+            .api_url("http://telegram.invalid")
+            .backend(support::backend()),
+    )?
+    .proxy_url_with_bypass(proxy_connection.uri(), "")?;
     assert_eq!(bot.request(GetMe::new()).await?.id, 123456);
 
     let requests = proxy
@@ -72,8 +76,12 @@ async fn proxy_authentication_and_debug_output_do_not_expose_credentials() -> an
     let url = proxy_connection
         .uri()
         .replacen("http://", "http://user:proxy-secret@", 1);
-    let bot = Bot::with_api_url_and_backend(TOKEN, "http://telegram.invalid", support::backend())?
-        .proxy_url_with_bypass(url, "")?;
+    let bot = Bot::new(
+        BotConfig::new(TOKEN)
+            .api_url("http://telegram.invalid")
+            .backend(support::backend()),
+    )?
+    .proxy_url_with_bypass(url, "")?;
 
     assert!(!format!("{bot:?}").contains("proxy-secret"));
     bot.request(GetMe::new()).await?;
@@ -89,9 +97,13 @@ async fn no_proxy_disables_an_explicit_proxy() -> anyhow::Result<()> {
     let proxy_connection = proxy_support::ProxyAdapter::start(&proxy).await?;
     proxy_response(&origin).await?;
 
-    let bot = Bot::with_api_url_and_backend(TOKEN, &origin.uri(), support::backend())?
-        .proxy_url_with_bypass(proxy_connection.uri(), "")?
-        .no_proxy()?;
+    let bot = Bot::new(
+        BotConfig::new(TOKEN)
+            .api_url(origin.uri())
+            .backend(support::backend()),
+    )?
+    .proxy_url_with_bypass(proxy_connection.uri(), "")?
+    .no_proxy()?;
     bot.request(GetMe::new()).await?;
 
     assert!(
@@ -112,8 +124,12 @@ async fn bypass_list_can_keep_local_targets_direct() -> anyhow::Result<()> {
     let proxy_connection = proxy_support::ProxyAdapter::start(&proxy).await?;
     proxy_response(&origin).await?;
 
-    let bot = Bot::with_api_url_and_backend(TOKEN, &origin.uri(), support::backend())?
-        .proxy_url_with_bypass(proxy_connection.uri(), "127.0.0.1")?;
+    let bot = Bot::new(
+        BotConfig::new(TOKEN)
+            .api_url(origin.uri())
+            .backend(support::backend()),
+    )?
+    .proxy_url_with_bypass(proxy_connection.uri(), "127.0.0.1")?;
     bot.request(GetMe::new()).await?;
 
     assert!(
@@ -135,7 +151,7 @@ async fn invalid_and_failing_proxy_errors_do_not_echo_the_token_or_password() ->
         "http://user:proxy-secret@",
         "invalid proxy-secret",
     ] {
-        let error = Bot::with_backend(TOKEN, support::backend())?
+        let error = Bot::new(BotConfig::new(TOKEN).backend(support::backend()))?
             .proxy_url(url)
             .err()
             .ok_or_else(|| anyhow::anyhow!("无效代理地址未被拒绝"))?;
@@ -145,8 +161,12 @@ async fn invalid_and_failing_proxy_errors_do_not_echo_the_token_or_password() ->
     let reservation = std::net::TcpListener::bind("127.0.0.1:0")?;
     let address = reservation.local_addr()?;
     drop(reservation);
-    let bot = Bot::with_api_url_and_backend(TOKEN, "http://telegram.invalid", support::backend())?
-        .proxy_url_with_bypass(format!("http://user:proxy-secret@{address}"), "")?;
+    let bot = Bot::new(
+        BotConfig::new(TOKEN)
+            .api_url("http://telegram.invalid")
+            .backend(support::backend()),
+    )?
+    .proxy_url_with_bypass(format!("http://user:proxy-secret@{address}"), "")?;
     let error = bot
         .request(GetMe::new())
         .await
@@ -165,8 +185,12 @@ async fn automatic_environment_proxy_child() -> anyhow::Result<()> {
         return Ok(());
     }
 
-    let bot = Bot::with_api_url_and_backend(TOKEN, "http://telegram.invalid", support::backend())?
-        .request_timeout(Duration::from_secs(2))?;
+    let bot = Bot::new(
+        BotConfig::new(TOKEN)
+            .api_url("http://telegram.invalid")
+            .backend(support::backend()),
+    )?
+    .request_timeout(Duration::from_secs(2))?;
     assert_eq!(bot.request(GetMe::new()).await?.id, 123456);
     Ok(())
 }
@@ -234,9 +258,13 @@ async fn https_requests_use_an_http_connect_tunnel() -> anyhow::Result<()> {
             .await?;
         Ok::<_, std::io::Error>(String::from_utf8_lossy(&bytes).into_owned())
     });
-    let bot = Bot::with_api_url_and_backend(TOKEN, "https://telegram.invalid", support::backend())?
-        .proxy_url_with_bypass(format!("http://{address}"), "")?
-        .request_timeout(Duration::from_secs(2))?;
+    let bot = Bot::new(
+        BotConfig::new(TOKEN)
+            .api_url("https://telegram.invalid")
+            .backend(support::backend()),
+    )?
+    .proxy_url_with_bypass(format!("http://{address}"), "")?
+    .request_timeout(Duration::from_secs(2))?;
 
     let result = bot.request(GetMe::new()).await;
     assert!(matches!(result, Err(Error::Network { .. })));

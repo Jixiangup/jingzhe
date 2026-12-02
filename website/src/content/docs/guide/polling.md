@@ -6,7 +6,7 @@ description: Run a sequential Telegram update receiver with graceful shutdown.
 ## Start polling
 
 ```rust
-Bot::new(token)?.command(start).run_polling().await?;
+Bot::new(BotConfig::new(token))?.command(start).run_polling().await?;
 ```
 
 `run_polling()` listens for Ctrl-C. For a custom shutdown signal:
@@ -31,6 +31,8 @@ cargo run -p jingzhe --example polling
 - `allowed_updates`
 
 The library limits wait time to 0–50 seconds and batch size to 1–100. The HTTP timeout for long polling is at least the wait time plus 10 seconds so a normal wait is not cut off by the default request timeout.
+
+Before fetching updates, the runner validates registered handlers and applies `CommandMenuPolicy`. The default `BestEffort` policy publishes registered commands, logs publication failures, and continues. Use `Required` to abort startup on failure or `Disabled` to skip automatic publication.
 
 ## Processing order
 

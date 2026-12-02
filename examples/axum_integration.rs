@@ -3,7 +3,7 @@
 use std::{env, path::Path};
 
 use axum::{Router, routing::get};
-use jingzhe::{Bot, Context, SetWebhook, WebhookConfig, command};
+use jingzhe::{Bot, BotConfig, Context, SetWebhook, WebhookConfig, command};
 
 #[path = "get_me/config.rs"]
 mod config;
@@ -30,13 +30,14 @@ async fn main() -> anyhow::Result<()> {
         .map_err(|error| anyhow::anyhow!("初始化日志失败：{error}"))?;
     tracing::debug!(log_source = config.log_source, "已有服务示例配置已加载");
 
-    let mut bot = Bot::new(config.token)?.request_timeout(config.request_timeout)?;
+    let mut bot_config = BotConfig::new(config.token).request_timeout(config.request_timeout);
     if let Some(proxy) = config.proxy_url {
-        bot = match config.no_proxy {
-            Some(bypass) => bot.proxy_url_with_bypass(proxy, bypass)?,
-            None => bot.proxy_url(proxy)?,
+        bot_config = match config.no_proxy {
+            Some(bypass) => bot_config.proxy_url_with_bypass(proxy, bypass),
+            None => bot_config.proxy_url(proxy),
         };
     }
+    let bot = Bot::new(bot_config)?;
     let bot = bot.command(start);
     let webhook = WebhookConfig::new(public_url.clone()).secret_token(secret.clone());
     let app = Router::new()

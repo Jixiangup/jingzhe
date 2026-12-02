@@ -20,7 +20,7 @@ mod router;
 mod runtime;
 mod types;
 
-pub use bot::Bot;
+pub use bot::{Bot, BotConfig, CommandMenuPolicy};
 pub use callback::{Callback, CallbackData, IntoCallbackData};
 pub use client::ApiClient;
 pub use context::Context;

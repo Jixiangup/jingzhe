@@ -3,7 +3,7 @@
 use std::env;
 
 use jingzhe::{
-    AnswerCallbackQuery, AnswerInlineQuery, Bot, CallbackQuery, Context, InlineQuery,
+    AnswerCallbackQuery, AnswerInlineQuery, Bot, BotConfig, CallbackQuery, Context, InlineQuery,
     InlineQueryResultArticle, InputTextMessageContent, Message, UpdateEvent, event,
 };
 
@@ -41,7 +41,7 @@ async fn main() -> anyhow::Result<()> {
     let token =
         env::var("TELEGRAM_BOT_TOKEN").map_err(|_| anyhow::anyhow!("请设置 TELEGRAM_BOT_TOKEN"))?;
 
-    Bot::new(token)?
+    Bot::new(BotConfig::new(token))?
         .event(message_event)
         .event(inline_query_event)
         .event(callback_query_event)

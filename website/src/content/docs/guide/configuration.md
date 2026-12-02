@@ -3,6 +3,36 @@ title: Configuration and logging
 description: Example configuration precedence, environment variables, timeouts, proxies, and tracing.
 ---
 
+## BotConfig
+
+Bot construction uses `BotConfig`. The token is required; all other settings have defaults:
+
+```rust
+use std::time::Duration;
+
+use jingzhe::{Bot, BotConfig, CommandMenuPolicy, HttpBackend};
+
+let config = BotConfig::new(token)
+    .api_url("https://api.telegram.org")
+    .backend(HttpBackend::Reqwest)
+    .request_timeout(Duration::from_secs(30))
+    .proxy_url("http://127.0.0.1:7890")
+    .file_limits(50_000_000, 20_000_000)
+    .command_menu_policy(CommandMenuPolicy::BestEffort);
+
+let bot = Bot::new(config)?;
+```
+
+The command menu policy controls what `run_polling` and `run_webhook` do after validating registered commands:
+
+| Policy | Behavior |
+| --- | --- |
+| `BestEffort` | Publish the menu; log failures and continue. This is the default. |
+| `Required` | Publish the menu; a failure prevents the runner from starting. |
+| `Disabled` | Do not publish automatically. Call `publish_commands()` explicitly if needed. |
+
+Automatic publication is skipped when no commands are registered, so a runner does not clear an existing menu during a bot deploy that has no command definitions.
+
 ## Configuration precedence
 
 Examples read optional `config.toml` and `.env` files from the working directory:

@@ -1183,8 +1183,12 @@ fn widgets_models_preserve_wire_fields() -> anyhow::Result<()> {
 #[tokio::test]
 async fn bot_requests_preserve_parameters_and_results() -> anyhow::Result<()> {
     let server = MockServer::start().await;
-    let bot = Bot::with_api_url_and_backend("123456:CONTRACT", &server.uri(), support::backend())?
-        .no_proxy()?;
+    let bot = Bot::new(
+        BotConfig::new("123456:CONTRACT")
+            .api_url(server.uri())
+            .backend(support::backend()),
+    )?
+    .no_proxy()?;
     request_roundtrip::<Close>(json!({}), json!(true), &bot, &server).await?;
     request_roundtrip::<CloseForumTopic>(
         json!({"chat_id":42,"message_thread_id":42}),
@@ -1292,8 +1296,12 @@ async fn bot_requests_preserve_parameters_and_results() -> anyhow::Result<()> {
 #[tokio::test]
 async fn business_requests_preserve_parameters_and_results() -> anyhow::Result<()> {
     let server = MockServer::start().await;
-    let bot = Bot::with_api_url_and_backend("123456:CONTRACT", &server.uri(), support::backend())?
-        .no_proxy()?;
+    let bot = Bot::new(
+        BotConfig::new("123456:CONTRACT")
+            .api_url(server.uri())
+            .backend(support::backend()),
+    )?
+    .no_proxy()?;
     request_roundtrip::<DeleteBusinessMessages>(
         json!({"business_connection_id":"text","message_ids":[42]}),
         json!(true),
@@ -1383,8 +1391,12 @@ async fn business_requests_preserve_parameters_and_results() -> anyhow::Result<(
 #[tokio::test]
 async fn chats_requests_preserve_parameters_and_results() -> anyhow::Result<()> {
     let server = MockServer::start().await;
-    let bot = Bot::with_api_url_and_backend("123456:CONTRACT", &server.uri(), support::backend())?
-        .no_proxy()?;
+    let bot = Bot::new(
+        BotConfig::new("123456:CONTRACT")
+            .api_url(server.uri())
+            .backend(support::backend()),
+    )?
+    .no_proxy()?;
     request_roundtrip::<AnswerChatJoinRequestQuery>(
         json!({"chat_join_request_query_id":"text","result":"text"}),
         json!(true),
@@ -1579,8 +1591,12 @@ async fn chats_requests_preserve_parameters_and_results() -> anyhow::Result<()> 
 #[tokio::test]
 async fn games_requests_preserve_parameters_and_results() -> anyhow::Result<()> {
     let server = MockServer::start().await;
-    let bot = Bot::with_api_url_and_backend("123456:CONTRACT", &server.uri(), support::backend())?
-        .no_proxy()?;
+    let bot = Bot::new(
+        BotConfig::new("123456:CONTRACT")
+            .api_url(server.uri())
+            .backend(support::backend()),
+    )?
+    .no_proxy()?;
     request_roundtrip::<GetGameHighScores>(
         json!({"user_id":42,"chat_id":42,"message_id":42,"inline_message_id":"text"}),
         json!([{"position":42,"user":{"id":42,"is_bot":true,"first_name":"text"},"score":42}]),
@@ -1598,8 +1614,12 @@ async fn games_requests_preserve_parameters_and_results() -> anyhow::Result<()> 
 #[tokio::test]
 async fn gifts_requests_preserve_parameters_and_results() -> anyhow::Result<()> {
     let server = MockServer::start().await;
-    let bot = Bot::with_api_url_and_backend("123456:CONTRACT", &server.uri(), support::backend())?
-        .no_proxy()?;
+    let bot = Bot::new(
+        BotConfig::new("123456:CONTRACT")
+            .api_url(server.uri())
+            .backend(support::backend()),
+    )?
+    .no_proxy()?;
     request_roundtrip::<ConvertGiftToStars>(
         json!({"business_connection_id":"text","owned_gift_id":"text"}),
         json!(true),
@@ -1632,8 +1652,12 @@ async fn gifts_requests_preserve_parameters_and_results() -> anyhow::Result<()> 
 #[tokio::test]
 async fn inline_requests_preserve_parameters_and_results() -> anyhow::Result<()> {
     let server = MockServer::start().await;
-    let bot = Bot::with_api_url_and_backend("123456:CONTRACT", &server.uri(), support::backend())?
-        .no_proxy()?;
+    let bot = Bot::new(
+        BotConfig::new("123456:CONTRACT")
+            .api_url(server.uri())
+            .backend(support::backend()),
+    )?
+    .no_proxy()?;
     request_roundtrip::<AnswerInlineQuery>(json!({"inline_query_id":"text","results":[{"type":"audio","id":"text","audio_file_id":"text"}],"cache_time":42,"is_personal":true,"next_offset":"text","button":{"text":"text"}}),json!(true),&bot,&server).await?;
     request_roundtrip::<AnswerWebAppQuery>(json!({"web_app_query_id":"text","result":{"type":"audio","id":"text","audio_file_id":"text"}}),json!({}),&bot,&server).await?;
     request_roundtrip::<SavePreparedInlineMessage>(json!({"user_id":42,"result":{"type":"audio","id":"text","audio_file_id":"text"},"allow_user_chats":true,"allow_bot_chats":true,"allow_group_chats":true,"allow_channel_chats":true}),json!({"id":"text","expiration_date":42}),&bot,&server).await?;
@@ -1646,8 +1670,12 @@ async fn inline_requests_preserve_parameters_and_results() -> anyhow::Result<()>
 #[tokio::test]
 async fn media_requests_preserve_parameters_and_results() -> anyhow::Result<()> {
     let server = MockServer::start().await;
-    let bot = Bot::with_api_url_and_backend("123456:CONTRACT", &server.uri(), support::backend())?
-        .no_proxy()?;
+    let bot = Bot::new(
+        BotConfig::new("123456:CONTRACT")
+            .api_url(server.uri())
+            .backend(support::backend()),
+    )?
+    .no_proxy()?;
     request_roundtrip::<GetFile>(
         json!({"file_id":"text"}),
         json!({"file_id":"text","file_unique_id":"text"}),
@@ -1680,8 +1708,12 @@ async fn media_requests_preserve_parameters_and_results() -> anyhow::Result<()> 
 #[tokio::test]
 async fn messages_requests_preserve_parameters_and_results() -> anyhow::Result<()> {
     let server = MockServer::start().await;
-    let bot = Bot::with_api_url_and_backend("123456:CONTRACT", &server.uri(), support::backend())?
-        .no_proxy()?;
+    let bot = Bot::new(
+        BotConfig::new("123456:CONTRACT")
+            .api_url(server.uri())
+            .backend(support::backend()),
+    )?
+    .no_proxy()?;
     request_roundtrip::<AnswerCallbackQuery>(json!({"callback_query_id":"text","text":"text","show_alert":true,"url":"https://example.com/resource","cache_time":42}),json!(true),&bot,&server).await?;
     request_roundtrip::<AnswerGuestQuery>(json!({"guest_query_id":"text","result":{"type":"audio","id":"text","audio_file_id":"text"}}),json!({"inline_message_id":"text"}),&bot,&server).await?;
     request_roundtrip::<ApproveSuggestedPost>(
@@ -1764,8 +1796,12 @@ async fn messages_requests_preserve_parameters_and_results() -> anyhow::Result<(
 #[tokio::test]
 async fn passport_requests_preserve_parameters_and_results() -> anyhow::Result<()> {
     let server = MockServer::start().await;
-    let bot = Bot::with_api_url_and_backend("123456:CONTRACT", &server.uri(), support::backend())?
-        .no_proxy()?;
+    let bot = Bot::new(
+        BotConfig::new("123456:CONTRACT")
+            .api_url(server.uri())
+            .backend(support::backend()),
+    )?
+    .no_proxy()?;
     request_roundtrip::<SetPassportDataErrors>(json!({"user_id":42,"errors":[{"source":"data","type":"text","field_name":"text","data_hash":"text","message":"text"}]}),json!(true),&bot,&server).await?;
     server.verify().await;
     Ok(())
@@ -1775,8 +1811,12 @@ async fn passport_requests_preserve_parameters_and_results() -> anyhow::Result<(
 #[tokio::test]
 async fn payments_requests_preserve_parameters_and_results() -> anyhow::Result<()> {
     let server = MockServer::start().await;
-    let bot = Bot::with_api_url_and_backend("123456:CONTRACT", &server.uri(), support::backend())?
-        .no_proxy()?;
+    let bot = Bot::new(
+        BotConfig::new("123456:CONTRACT")
+            .api_url(server.uri())
+            .backend(support::backend()),
+    )?
+    .no_proxy()?;
     request_roundtrip::<AnswerPreCheckoutQuery>(
         json!({"pre_checkout_query_id":"text","ok":true,"error_message":"text"}),
         json!(true),
@@ -1819,8 +1859,12 @@ async fn payments_requests_preserve_parameters_and_results() -> anyhow::Result<(
 #[tokio::test]
 async fn rich_requests_preserve_parameters_and_results() -> anyhow::Result<()> {
     let server = MockServer::start().await;
-    let bot = Bot::with_api_url_and_backend("123456:CONTRACT", &server.uri(), support::backend())?
-        .no_proxy()?;
+    let bot = Bot::new(
+        BotConfig::new("123456:CONTRACT")
+            .api_url(server.uri())
+            .backend(support::backend()),
+    )?
+    .no_proxy()?;
     request_roundtrip::<SendRichMessage>(json!({"business_connection_id":"text","chat_id":42,"message_thread_id":42,"direct_messages_topic_id":42,"ephemeral_message_parameters":{},"rich_message":{"html":"<p>text</p>"},"disable_notification":true,"protect_content":true,"allow_paid_broadcast":true,"message_effect_id":"text","suggested_post_parameters":{},"reply_parameters":{},"reply_markup":{"inline_keyboard":[[{"text":"帮助","callback_data":"help"}]],"force_reply":true}}),json!({"message_id":42,"date":42,"chat":{"id":42,"type":"text"}}),&bot,&server).await?;
     request_roundtrip::<SendRichMessageDraft>(json!({"chat_id":42,"message_thread_id":42,"draft_id":42,"rich_message":{"html":"<p>text</p>"},"can_stop":true,"keep_on_stop":true}),json!(true),&bot,&server).await?;
     server.verify().await;
@@ -1831,8 +1875,12 @@ async fn rich_requests_preserve_parameters_and_results() -> anyhow::Result<()> {
 #[tokio::test]
 async fn stickers_requests_preserve_parameters_and_results() -> anyhow::Result<()> {
     let server = MockServer::start().await;
-    let bot = Bot::with_api_url_and_backend("123456:CONTRACT", &server.uri(), support::backend())?
-        .no_proxy()?;
+    let bot = Bot::new(
+        BotConfig::new("123456:CONTRACT")
+            .api_url(server.uri())
+            .backend(support::backend()),
+    )?
+    .no_proxy()?;
     request_roundtrip::<AddStickerToSet>(json!({"user_id":42,"name":"text","sticker":{"sticker":"text","format":"text","emoji_list":["text"]}}),json!(true),&bot,&server).await?;
     request_roundtrip::<CreateNewStickerSet>(json!({"user_id":42,"name":"text","title":"text","stickers":[{"sticker":"text","format":"text","emoji_list":["text"]}],"sticker_type":"text","needs_repainting":true}),json!(true),&bot,&server).await?;
     request_roundtrip::<DeleteChatStickerSet>(json!({"chat_id":42}), json!(true), &bot, &server)
@@ -1916,8 +1964,12 @@ async fn stickers_requests_preserve_parameters_and_results() -> anyhow::Result<(
 #[tokio::test]
 async fn stories_requests_preserve_parameters_and_results() -> anyhow::Result<()> {
     let server = MockServer::start().await;
-    let bot = Bot::with_api_url_and_backend("123456:CONTRACT", &server.uri(), support::backend())?
-        .no_proxy()?;
+    let bot = Bot::new(
+        BotConfig::new("123456:CONTRACT")
+            .api_url(server.uri())
+            .backend(support::backend()),
+    )?
+    .no_proxy()?;
     request_roundtrip::<DeleteStory>(
         json!({"business_connection_id":"text","story_id":42}),
         json!(true),
@@ -1936,8 +1988,12 @@ async fn stories_requests_preserve_parameters_and_results() -> anyhow::Result<()
 #[tokio::test]
 async fn updates_requests_preserve_parameters_and_results() -> anyhow::Result<()> {
     let server = MockServer::start().await;
-    let bot = Bot::with_api_url_and_backend("123456:CONTRACT", &server.uri(), support::backend())?
-        .no_proxy()?;
+    let bot = Bot::new(
+        BotConfig::new("123456:CONTRACT")
+            .api_url(server.uri())
+            .backend(support::backend()),
+    )?
+    .no_proxy()?;
     request_roundtrip::<DeleteWebhook>(
         json!({"drop_pending_updates":true}),
         json!(true),
@@ -1962,8 +2018,12 @@ async fn updates_requests_preserve_parameters_and_results() -> anyhow::Result<()
 #[tokio::test]
 async fn widgets_requests_preserve_parameters_and_results() -> anyhow::Result<()> {
     let server = MockServer::start().await;
-    let bot = Bot::with_api_url_and_backend("123456:CONTRACT", &server.uri(), support::backend())?
-        .no_proxy()?;
+    let bot = Bot::new(
+        BotConfig::new("123456:CONTRACT")
+            .api_url(server.uri())
+            .backend(support::backend()),
+    )?
+    .no_proxy()?;
     request_roundtrip::<AnswerWidgetQuery>(
         json!({"widget_query_id":"text","data":"text"}),
         json!(true),

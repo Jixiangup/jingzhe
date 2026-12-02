@@ -14,7 +14,7 @@ jingzhe = { version = "0.1.0", features = ["webhook"] }
 ## Run standalone
 
 ```rust title="src/main.rs"
-use jingzhe::{Bot, Context, WebhookConfig, command};
+use jingzhe::{Bot, BotConfig, Context, WebhookConfig, command};
 
 #[command(description = "Start")]
 async fn start(context: Context) -> anyhow::Result<()> {
@@ -28,7 +28,7 @@ async fn main() -> anyhow::Result<()> {
     let public_url = std::env::var("WEBHOOK_URL")?;
     let secret = std::env::var("WEBHOOK_SECRET")?;
 
-    Bot::new(token)?
+    Bot::new(BotConfig::new(token))?
         .command(start)
         .run_webhook(
             WebhookConfig::new(public_url)
@@ -47,7 +47,7 @@ The public URL must use HTTPS when connected to the Telegram cloud API. The loca
 `allow_http()` only skips client-side validation. The Telegram cloud API at `api.telegram.org` still requires an HTTPS webhook URL.
 :::
 
-`run_webhook` validates the configuration, binds the listener, and then explicitly calls `setWebhook`. It preserves pending updates by default and does not publish command menus automatically. On shutdown it waits for in-flight requests and does not delete the Telegram webhook.
+`run_webhook` validates the configuration and registered commands, applies `CommandMenuPolicy`, binds the listener, and then explicitly calls `setWebhook`. It preserves pending updates by default. The default `BestEffort` policy logs command-menu publication failures and continues; use `Required` or `Disabled` to change that behavior. On shutdown it waits for in-flight requests and does not delete the Telegram webhook.
 
 Repository example:
 
@@ -67,7 +67,7 @@ let router = bot.webhook_router(&config)?.with_state(shared_state);
 
 This method does not start a second server and does not call `setWebhook`. The application owns webhook publication, listening, reverse proxying, and lifecycle management.
 
-See [`examples/axum_integration.rs`](https://github.com/Jixiangup/jingzhe/blob/main/crates/jingzhe/examples/axum_integration.rs).
+See [`examples/axum_integration.rs`](https://github.com/Jixiangup/jingzhe/blob/main/examples/axum_integration.rs).
 
 ## Request validation
 

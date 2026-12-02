@@ -40,14 +40,14 @@ HTTP 后端和 TLS 是独立的功能开关：
 jingzhe = { version = "0.1.0", default-features = false, features = ["ureq", "native-tls"] }
 ```
 
-`Bot::new` 和 `ApiClient::new` 会自动选择唯一启用的 HTTP 后端。没有后端或同时启用两个后端时，构造阶段返回包含处理建议的错误。
+`BotConfig` 构造和 `ApiClient::new` 会自动选择唯一启用的 HTTP 后端。没有后端或同时启用两个后端时，构造阶段返回包含处理建议的错误。
 
 同时启用两个后端时，显式选择：
 
 ```rust
-use jingzhe::{Bot, HttpBackend};
+use jingzhe::{Bot, BotConfig, HttpBackend};
 
-let bot = Bot::with_backend(token, HttpBackend::Reqwest)?;
+let bot = Bot::new(BotConfig::new(token).backend(HttpBackend::Reqwest))?;
 ```
 
 TLS feature 不会隐式启用 HTTP 后端。同时启用 Rustls 和 Native TLS 时选择 Rustls；未启用 TLS 时仍可访问 HTTP 本地服务，但 HTTPS 请求会返回配置错误。

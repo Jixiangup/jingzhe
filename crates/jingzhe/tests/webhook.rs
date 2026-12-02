@@ -18,7 +18,7 @@ use axum::{
     body::Body,
     http::{Request, StatusCode},
 };
-use jingzhe::{Bot, Context, RunError, WebhookConfig};
+use jingzhe::{Bot, BotConfig, Context, RunError, WebhookConfig};
 use serde_json::{Value, json};
 use tokio::sync::Notify;
 use tower::ServiceExt;
@@ -48,7 +48,7 @@ fn request(secret: Option<&str>, body: String) -> anyhow::Result<Request<Body>> 
 async fn secret_is_required_and_duplicate_events_are_not_claimed_exactly_once() -> anyhow::Result<()>
 {
     let count = Arc::new(AtomicUsize::new(0));
-    let bot = Bot::with_backend("123456:WEBHOOK_AUTH", support::backend())?
+    let bot = Bot::new(BotConfig::new("123456:WEBHOOK_AUTH").backend(support::backend()))?
         .state(count.clone())
         .on_message(|context: Context<Arc<AtomicUsize>>| async move {
             context.state().fetch_add(1, Ordering::SeqCst);
@@ -85,7 +85,7 @@ async fn secret_is_required_and_duplicate_events_are_not_claimed_exactly_once() 
 
 #[tokio::test]
 async fn body_size_and_invalid_json_are_rejected() -> anyhow::Result<()> {
-    let router = Bot::with_backend("123456:WEBHOOK_BODY", support::backend())?
+    let router = Bot::new(BotConfig::new("123456:WEBHOOK_BODY").backend(support::backend()))?
         .webhook_router(&config().max_body_bytes(64))?;
 
     let response = router
@@ -104,7 +104,7 @@ async fn body_size_and_invalid_json_are_rejected() -> anyhow::Result<()> {
 #[tokio::test]
 async fn handler_failure_is_observed_and_returns_500() -> anyhow::Result<()> {
     let observed = Arc::new(AtomicUsize::new(0));
-    let bot = Bot::with_backend("123456:WEBHOOK_FAILURE", support::backend())?
+    let bot = Bot::new(BotConfig::new("123456:WEBHOOK_FAILURE").backend(support::backend()))?
         .state(observed.clone())
         .on_message(|_: Context<Arc<AtomicUsize>>| async {
             anyhow::bail!("business unavailable");
@@ -136,7 +136,7 @@ struct Gate {
 async fn success_waits_for_completion_and_overload_returns_503() -> anyhow::Result<()> {
     let entered = Arc::new(Notify::new());
     let release = Arc::new(Notify::new());
-    let bot = Bot::with_backend("123456:WEBHOOK_CONCURRENCY", support::backend())?
+    let bot = Bot::new(BotConfig::new("123456:WEBHOOK_CONCURRENCY").backend(support::backend()))?
         .state(Gate {
             entered: entered.clone(),
             release: release.clone(),
@@ -177,7 +177,7 @@ async fn success_waits_for_completion_and_overload_returns_503() -> anyhow::Resu
 #[tokio::test]
 async fn polling_and_webhook_are_exclusive_and_released_when_router_is_dropped()
 -> anyhow::Result<()> {
-    let bot = Bot::with_backend("123456:WEBHOOK_MODE", support::backend())?;
+    let bot = Bot::new(BotConfig::new("123456:WEBHOOK_MODE").backend(support::backend()))?;
     let router = bot.webhook_router(&config())?;
 
     assert!(matches!(
@@ -194,7 +194,7 @@ async fn polling_and_webhook_are_exclusive_and_released_when_router_is_dropped()
 #[tokio::test]
 async fn invalid_configuration_is_reported_without_panicking_or_exposing_secrets()
 -> anyhow::Result<()> {
-    let bot = Bot::with_backend("123456:WEBHOOK_INVALID", support::backend())?;
+    let bot = Bot::new(BotConfig::new("123456:WEBHOOK_INVALID").backend(support::backend()))?;
     for config in [
         WebhookConfig::new("http://example.com/telegram").secret_token(SECRET),
         WebhookConfig::new("https://example.com/telegram"),
@@ -239,7 +239,11 @@ async fn local_http_webhook_can_be_published_with_explicit_opt_in() -> anyhow::R
     drop(reservation);
     let shutdown = Arc::new(Notify::new());
     let signal = shutdown.clone();
-    let bot = Bot::with_api_url_and_backend(token, &telegram.uri(), support::backend())?;
+    let bot = Bot::new(
+        BotConfig::new(token)
+            .api_url(telegram.uri())
+            .backend(support::backend()),
+    )?;
     let config = WebhookConfig::new("http://127.0.0.1:3000/telegram")
         .allow_http()
         .secret_token(SECRET)
@@ -282,16 +286,20 @@ async fn managed_server_sets_webhook_without_dropping_updates_and_drains_request
     let entered = Arc::new(Notify::new());
     let release = Arc::new(Notify::new());
     let shutdown = Arc::new(Notify::new());
-    let bot = Bot::with_api_url_and_backend(token, &telegram.uri(), support::backend())?
-        .state(Gate {
-            entered: entered.clone(),
-            release: release.clone(),
-        })
-        .on_message(|context: Context<Gate>| async move {
-            context.state().entered.notify_one();
-            context.state().release.notified().await;
-            Ok::<_, anyhow::Error>(())
-        });
+    let bot = Bot::new(
+        BotConfig::new(token)
+            .api_url(telegram.uri())
+            .backend(support::backend()),
+    )?
+    .state(Gate {
+        entered: entered.clone(),
+        release: release.clone(),
+    })
+    .on_message(|context: Context<Gate>| async move {
+        context.state().entered.notify_one();
+        context.state().release.notified().await;
+        Ok::<_, anyhow::Error>(())
+    });
     let signal = shutdown.clone();
     let running = tokio::spawn(bot.run_webhook_until(
         config().listen(address.to_string()),
@@ -332,10 +340,10 @@ async fn managed_server_sets_webhook_without_dropping_updates_and_drains_request
 #[tokio::test]
 async fn an_already_ready_shutdown_does_not_publish_webhook() -> anyhow::Result<()> {
     let telegram = MockServer::start().await;
-    let bot = Bot::with_api_url_and_backend(
-        "123456:WEBHOOK_ALREADY_STOPPED",
-        &telegram.uri(),
-        support::backend(),
+    let bot = Bot::new(
+        BotConfig::new("123456:WEBHOOK_ALREADY_STOPPED")
+            .api_url(telegram.uri())
+            .backend(support::backend()),
     )?;
 
     bot.run_webhook_until(config().listen("127.0.0.1:0"), async {})

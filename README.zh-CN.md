@@ -16,13 +16,20 @@
   <a href="README.zh-CN.md">简体中文</a>
 </p>
 
+> [!WARNING]
+> **1.0 之前的不兼容变更**
+>
+> - 使用 `Bot::new(BotConfig::new(token))` 构造 Bot。已移除仅接收 Token 的 `Bot::new(token)`，以及 `Bot::with_api_url` / `Bot::with_backend` 构造器。
+> - API 地址、HTTP 后端、超时、代理、文件限制、长轮询和命令菜单行为统一通过 `BotConfig` 配置。
+> - `run_polling` 和 `run_webhook` 现在默认使用 `CommandMenuPolicy::BestEffort` 自动发布已注册命令菜单。发布失败会记录日志，但不会阻止运行器启动；需要阻止启动时使用 `CommandMenuPolicy::Required`，需要关闭自动发布时使用 `CommandMenuPolicy::Disabled`。
+
 惊蛰将类型化 API 请求、命令路由、类型化事件处理和消息路由整合在同一个 `Bot` 入口中，面向 **Telegram Bot API 10.5**。
 
 ## 文档
 
 - [官网文档](https://jingzhe.liujixiang.me/zh-cn/) · [文档源码](website/)
 - [Rust API 参考](https://docs.rs/jingzhe/0.1.0/jingzhe/)
-- [示例](crates/jingzhe/examples/)
+- [示例](examples/)
 - [贡献指南](CONTRIBUTING.md)
 - [Telegram Bot API 官方文档](https://core.telegram.org/bots/api)
 
@@ -40,7 +47,7 @@ cargo add anyhow
 
 ```rust
 use anyhow::{Context as _, Result};
-use jingzhe::{Bot, Context, command};
+use jingzhe::{Bot, BotConfig, Context, command};
 
 #[command(description = "开始使用")]
 async fn start(context: Context) -> Result<()> {
@@ -53,7 +60,7 @@ async fn main() -> Result<()> {
     let token = std::env::var("TELEGRAM_BOT_TOKEN")
         .context("请设置 TELEGRAM_BOT_TOKEN，可从 @BotFather 获取 Bot Token")?;
 
-    Bot::new(token)?.command(start).run_polling().await?;
+    Bot::new(BotConfig::new(token))?.command(start).run_polling().await?;
     Ok(())
 }
 ```
@@ -66,7 +73,7 @@ async fn main() -> Result<()> {
 
 ```rust
 use jingzhe::{
-    AnswerInlineQuery, Bot, Context, InlineQuery, InlineQueryResultArticle,
+    AnswerInlineQuery, Bot, BotConfig, Context, InlineQuery, InlineQueryResultArticle,
     InputTextMessageContent, UpdateEvent, event,
 };
 
@@ -84,7 +91,7 @@ async fn inline_query(context: Context, query: InlineQuery) -> anyhow::Result<()
 }
 
 fn inline_bot(token: String) -> jingzhe::Result<Bot> {
-    Ok(Bot::new(token)?.event(inline_query))
+    Ok(Bot::new(BotConfig::new(token))?.event(inline_query))
 }
 ```
 

@@ -14,7 +14,7 @@ jingzhe = { version = "0.1.0", features = ["webhook"] }
 ## 独立运行
 
 ```rust title="src/main.rs"
-use jingzhe::{Bot, Context, WebhookConfig, command};
+use jingzhe::{Bot, BotConfig, Context, WebhookConfig, command};
 
 #[command(description = "开始使用")]
 async fn start(context: Context) -> anyhow::Result<()> {
@@ -28,7 +28,7 @@ async fn main() -> anyhow::Result<()> {
     let public_url = std::env::var("WEBHOOK_URL")?;
     let secret = std::env::var("WEBHOOK_SECRET")?;
 
-    Bot::new(token)?
+    Bot::new(BotConfig::new(token))?
         .command(start)
         .run_webhook(
             WebhookConfig::new(public_url)
@@ -47,7 +47,7 @@ async fn main() -> anyhow::Result<()> {
 `allow_http()` 只跳过客户端校验；连接 `api.telegram.org` 云端 API 时仍必须使用 HTTPS Webhook。
 :::
 
-`run_webhook` 会先校验、绑定监听，再显式请求 `setWebhook`。默认保留待处理事件，不自动发布命令菜单。退出时等待在途请求完成，不自动删除 Telegram Webhook。
+`run_webhook` 会先校验配置和已注册命令，应用 `CommandMenuPolicy`，再绑定监听并显式请求 `setWebhook`。默认保留待处理事件。默认 `BestEffort` 会记录命令菜单发布失败并继续；需要改变行为时使用 `Required` 或 `Disabled`。退出时等待在途请求完成，不自动删除 Telegram Webhook。
 
 仓库示例：
 
@@ -67,7 +67,7 @@ let router = bot.webhook_router(&config)?.with_state(shared_state);
 
 这个方法不会启动第二个服务，也不会调用 `setWebhook`。应用负责发布 Webhook、监听、反向代理和生命周期。
 
-完整示例见 [`examples/axum_integration.rs`](https://github.com/Jixiangup/jingzhe/blob/main/crates/jingzhe/examples/axum_integration.rs)。
+完整示例见 [`examples/axum_integration.rs`](https://github.com/Jixiangup/jingzhe/blob/main/examples/axum_integration.rs)。
 
 ## 请求校验
 

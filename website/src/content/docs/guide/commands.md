@@ -6,7 +6,7 @@ description: Build bots with command macros, Context, shared state, and routing 
 ## Define commands
 
 ```rust title="src/main.rs"
-use jingzhe::{Context, command};
+use jingzhe::{Bot, BotConfig, Context, command};
 
 struct AppState {
     greeting: String,
@@ -32,21 +32,29 @@ For message, inline-query, callback-query, payment, poll, and other update field
 ## Register and start
 
 ```rust
-let bot = Bot::new(token)?
+let bot = Bot::new(BotConfig::new(token))?
     .state(AppState { greeting: "Welcome to Jingzhe".into() })
     .command(start)
     .command(open_settings)
     .on_message(handle_message)
     .callback::<Action>(handle_action);
 
-bot.validate()?;
-bot.publish_commands().await?;
 bot.run_polling().await?;
 ```
 
-Call `.state(...)` before registering handlers. Command menus are published only by `publish_commands().await`; registration alone does not access the network.
+Call `.state(...)` before registering handlers. `run_polling()` validates the registrations and publishes the command menu with `CommandMenuPolicy::BestEffort` by default. A publication failure is logged and does not prevent polling from starting. Use `CommandMenuPolicy::Required` to make publication failure fatal, or `CommandMenuPolicy::Disabled` to disable automatic publication.
 
 State is shared through `Arc<State>`, and `state()` returns `&State`. State does not need to implement `Clone`, and the whole value is not automatically wrapped in a `Mutex`. Each update gets a new Context. Multi-message workflows and persistence are owned by the application.
+
+State must be `Send + Sync + 'static`. Use it for long-lived services such as configuration, HTTP clients, and database pools. Put per-update values on `Context` or in local variables, and store cross-message data in a database or explicit store.
+
+| Data | Preferred location |
+| --- | --- |
+| Current message, sender, chat, update ID | `Context` |
+| Configuration, clients, database pools | `State` |
+| Conversation history and cross-message data | Database or explicit store |
+
+The [official skill's Context and state guide](/skill/context-state/) covers the boundary in more detail. The [`postgres`](https://github.com/Jixiangup/jingzhe/blob/main/examples/postgres.rs) example shows a PostgreSQL pool stored in state.
 
 ## Context
 
@@ -71,4 +79,4 @@ Context exposes:
 
 Handlers can return their own error type, such as `anyhow::Result<()>`. `.on_error(...)` can observe asynchronous failures without converting them into success.
 
-See the complete [`examples/polling.rs`](https://github.com/Jixiangup/jingzhe/blob/main/crates/jingzhe/examples/polling.rs).
+See the complete [`examples/polling.rs`](https://github.com/Jixiangup/jingzhe/blob/main/examples/polling.rs).

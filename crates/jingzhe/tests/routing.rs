@@ -8,8 +8,8 @@ mod support;
 use std::{error::Error as StandardError, fmt, sync::Arc};
 
 use jingzhe::{
-    Bot, Callback, CallbackData, Context, Error, InlineQuery, Message, Update, UpdateEvent,
-    command, event,
+    Bot, BotConfig, Callback, CallbackData, Context, Error, InlineQuery, Message, Update,
+    UpdateEvent, command, event,
 };
 use serde_json::{Value, json};
 use tokio::sync::Mutex;
@@ -75,9 +75,11 @@ async fn message(context: Context<AppState>) -> anyhow::Result<()> {
 
 fn bot() -> anyhow::Result<(Bot<AppState>, Calls)> {
     let calls = Arc::new(Mutex::new(Vec::new()));
-    let bot = Bot::with_backend("123456:ROUTING_TOKEN", support::backend())?.state(AppState {
-        calls: calls.clone(),
-    });
+    let bot = Bot::new(BotConfig::new("123456:ROUTING_TOKEN").backend(support::backend()))?.state(
+        AppState {
+            calls: calls.clone(),
+        },
+    );
     Ok((bot, calls))
 }
 
@@ -252,12 +254,15 @@ async fn username_is_loaded_once_only_when_addressed_commands_need_it() -> anyho
         .await;
 
     let calls = Arc::new(Mutex::new(Vec::new()));
-    let bot =
-        Bot::with_api_url_and_backend("123456:ROUTING_TOKEN", &server.uri(), support::backend())?
-            .state(AppState {
-                calls: calls.clone(),
-            })
-            .command(start);
+    let bot = Bot::new(
+        BotConfig::new("123456:ROUTING_TOKEN")
+            .api_url(server.uri())
+            .backend(support::backend()),
+    )?
+    .state(AppState {
+        calls: calls.clone(),
+    })
+    .command(start);
 
     bot.process_update(update("/start")?).await?;
     assert!(
@@ -289,7 +294,7 @@ async fn duplicate_commands_and_late_state_are_rejected_locally() -> anyhow::Res
         .ok_or_else(|| anyhow::anyhow!("重复命令未被拒绝"))?;
     assert!(error.to_string().contains("start"));
 
-    let bot = Bot::with_backend("123456:ROUTING_TOKEN", support::backend())?
+    let bot = Bot::new(BotConfig::new("123456:ROUTING_TOKEN").backend(support::backend()))?
         .command(bare)
         .state(AppState {
             calls: Arc::new(Mutex::new(Vec::new())),
@@ -423,13 +428,16 @@ async fn replies_reference_only_accessible_messages() -> anyhow::Result<()> {
             .mount(&server)
             .await;
 
-        let bot =
-            Bot::with_api_url_and_backend("123456:REPLY_TOKEN", &server.uri(), support::backend())?
-                .on_message(|context: Context| async move {
-                    assert_eq!(context.sender().map(|user| user.id), Some(9));
-                    context.reply("reply").await?;
-                    Ok::<_, anyhow::Error>(())
-                });
+        let bot = Bot::new(
+            BotConfig::new("123456:REPLY_TOKEN")
+                .api_url(server.uri())
+                .backend(support::backend()),
+        )?
+        .on_message(|context: Context| async move {
+            assert_eq!(context.sender().map(|user| user.id), Some(9));
+            context.reply("reply").await?;
+            Ok::<_, anyhow::Error>(())
+        });
         let mut event = update("hello")?;
         if !accessible {
             event
@@ -457,18 +465,21 @@ async fn inline_callbacks_can_answer_without_fabricating_a_chat() -> anyhow::Res
         .mount(&server)
         .await;
 
-    let bot =
-        Bot::with_api_url_and_backend("123456:INLINE_TOKEN", &server.uri(), support::backend())?
-            .callback::<Action>(|context: Context, callback: Callback<Action>| async move {
-            assert!(context.chat().is_none());
-            assert_eq!(context.sender().map(|user| user.id), Some(9));
-            callback.answer("done").await?;
-            assert!(matches!(
-                context.reply("no chat").await,
-                Err(Error::InvalidParameter { .. })
-            ));
-            Ok::<_, anyhow::Error>(())
-        });
+    let bot = Bot::new(
+        BotConfig::new("123456:INLINE_TOKEN")
+            .api_url(server.uri())
+            .backend(support::backend()),
+    )?
+    .callback::<Action>(|context: Context, callback: Callback<Action>| async move {
+        assert!(context.chat().is_none());
+        assert_eq!(context.sender().map(|user| user.id), Some(9));
+        callback.answer("done").await?;
+        assert!(matches!(
+            context.reply("no chat").await,
+            Err(Error::InvalidParameter { .. })
+        ));
+        Ok::<_, anyhow::Error>(())
+    });
 
     bot.process_update(callback_update(&Action::Help.encode()?, true)?)
         .await?;

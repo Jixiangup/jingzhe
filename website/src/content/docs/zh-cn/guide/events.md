@@ -23,7 +23,7 @@ async fn inline_query(context: Context, query: InlineQuery) -> anyhow::Result<()
 
 ```rust title="src/main.rs"
 use jingzhe::{
-    AnswerInlineQuery, Bot, Context, InlineQuery, InlineQueryResultArticle,
+    AnswerInlineQuery, Bot, BotConfig, Context, InlineQuery, InlineQueryResultArticle,
     InputTextMessageContent, UpdateEvent, event,
 };
 
@@ -49,12 +49,12 @@ async fn main() -> anyhow::Result<()> {
     let token = std::env::var("TELEGRAM_BOT_TOKEN")
         .map_err(|_| anyhow::anyhow!("请设置 TELEGRAM_BOT_TOKEN"))?;
 
-    Bot::new(token)?.event(inline_query).run_polling().await?;
+    Bot::new(BotConfig::new(token))?.event(inline_query).run_polling().await?;
     Ok(())
 }
 ```
 
-仓库还提供了可直接运行的 [`events`](https://github.com/Jixiangup/jingzhe/blob/main/crates/jingzhe/examples/events.rs) 示例，覆盖消息、内联查询和按钮回调处理器。
+仓库还提供了可直接运行的 [`events`](https://github.com/Jixiangup/jingzhe/blob/main/examples/events.rs) 示例，覆盖消息、内联查询和按钮回调处理器。
 
 ## 处理器签名
 
@@ -74,7 +74,7 @@ async fn main() -> anyhow::Result<()> {
 `.state(...)` 必须在注册处理器之前调用：
 
 ```rust
-let bot = Bot::new(token)?
+let bot = Bot::new(BotConfig::new(token))?
     .state(AppState::new())
     .event(message_event)
     .event(inline_query_event)
@@ -252,9 +252,9 @@ async fn join_request(
 能否收到某类事件由 Telegram 决定，不只是本地路由问题。长轮询需要限制事件种类时，可以显式配置 `allowed_updates`：
 
 ```rust
-use jingzhe::{Bot, PollingConfig};
+use jingzhe::{Bot, BotConfig, PollingConfig};
 
-let bot = Bot::new(token)?.polling_config(
+let config = BotConfig::new(token).polling_config(
     PollingConfig::new().allowed_updates([
         "message",
         "callback_query",
@@ -262,6 +262,7 @@ let bot = Bot::new(token)?.polling_config(
         "message_reaction",
     ]),
 );
+let bot = Bot::new(config)?;
 ```
 
 常见要求：

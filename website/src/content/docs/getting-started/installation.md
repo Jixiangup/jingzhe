@@ -40,14 +40,14 @@ To use ureq with Native TLS:
 jingzhe = { version = "0.1.0", default-features = false, features = ["ureq", "native-tls"] }
 ```
 
-`Bot::new` and `ApiClient::new` automatically select the only enabled HTTP backend. Construction returns an actionable error when no backend is enabled or both backends are enabled.
+`BotConfig` construction and `ApiClient::new` automatically select the only enabled HTTP backend. Construction returns an actionable error when no backend is enabled or both backends are enabled.
 
 Select a backend explicitly when both backends are compiled:
 
 ```rust
-use jingzhe::{Bot, HttpBackend};
+use jingzhe::{Bot, BotConfig, HttpBackend};
 
-let bot = Bot::with_backend(token, HttpBackend::Reqwest)?;
+let bot = Bot::new(BotConfig::new(token).backend(HttpBackend::Reqwest))?;
 ```
 
 TLS features do not implicitly enable an HTTP backend. Rustls wins when both TLS implementations are enabled. Without TLS, local HTTP endpoints remain available, but HTTPS requests return a configuration error.

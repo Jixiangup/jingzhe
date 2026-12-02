@@ -49,7 +49,8 @@
 - [ ] Webhook code enables the `webhook` feature.
 - [ ] Webhook URLs use HTTPS for the Telegram cloud API.
 - [ ] Duplicate delivery and restart behavior are considered for side effects.
-- [ ] `publish_commands()` is called explicitly when a command menu is required.
+- [ ] The `CommandMenuPolicy` matches the required startup behavior.
+- [ ] Automatic command publication is disabled when the application manages its own scoped or localized menu.
 - [ ] Shutdown behavior is considered for long-running services.
 
 ## Security and observability

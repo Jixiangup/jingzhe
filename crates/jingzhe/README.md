@@ -4,6 +4,12 @@
 
 官方 API 文档：[https://core.telegram.org/bots/api](https://core.telegram.org/bots/api)。当前基于 **Bot API 10.5**，每个方法和类型的 Rust 文档都包含对应的官方链接。请求与模型由 Rust 源码直接维护，不依赖派生 JSON、抓取工具或生成器。
 
+## 1.0 之前的不兼容变更
+
+- 使用 `Bot::new(BotConfig::new(token))` 构造 Bot；已移除仅接收 Token 的 `Bot::new(token)` 和 `Bot::with_api_url` / `Bot::with_backend`。
+- API 地址、HTTP 后端、超时、代理、文件限制、长轮询和命令菜单策略通过 `BotConfig` 配置。
+- `run_polling` 和 `run_webhook` 默认使用 `CommandMenuPolicy::BestEffort` 自动发布命令菜单；失败记录日志并继续。使用 `Required` 阻止启动失败，或使用 `Disabled` 关闭自动发布。
+
 ## HTTP 后端与 TLS
 
 默认启用 `reqwest` 和 `rustls-tls`。HTTP 后端与 TLS 是独立的功能开关：
@@ -20,7 +26,7 @@
 jingzhe = { version = "0.1.0", default-features = false, features = ["ureq", "native-tls"] }
 ```
 
-`Bot::new` 和 `ApiClient::new` 自动选择唯一启用的 HTTP 后端。未启用后端或同时启用两个后端时，在构造阶段返回 `Error::InvalidParameter`，错误包含处理建议。多个后端通过 `Bot::with_backend(token, HttpBackend::Reqwest)` 或 `ApiClient::with_backend` 显式选择；自定义服务地址使用 `with_api_url_and_backend(token, url, backend)`。
+`Bot::new(BotConfig::new(token))` 和 `ApiClient::new(token)` 自动选择唯一启用的 HTTP 后端。未启用后端或同时启用两个后端时，在构造阶段返回 `Error::InvalidParameter`，错误包含处理建议。多个后端通过 `BotConfig::backend` 或 `ApiClient::with_backend` 显式选择；自定义服务地址使用 `BotConfig::api_url`。
 
 显式选择未编译的后端会报错。两个后端都启用且已明确选择时，通过 `tracing::info!` 提示可关闭另一后端的 feature；代理配置更新保留所选后端。`bot.client().backend()` 可查询当前后端。
 
@@ -35,10 +41,10 @@ ureq 的响应通过有界通道流式读取。丢弃响应不能立即中断已
 Telegram 支持本地 Bot API 服务器。除大多数应用使用的云端 `https://api.telegram.org` 外，可以使用自定义 API 根地址连接本地服务器或兼容服务：
 
 ```rust
-use jingzhe::{Bot, HttpBackend};
+use jingzhe::{Bot, BotConfig, HttpBackend};
 
-let bot = Bot::with_api_url(token, "http://127.0.0.1:8081")?;
-let bot = Bot::with_api_url_and_backend(token, "http://127.0.0.1:8081", HttpBackend::Reqwest)?;
+let bot = Bot::new(BotConfig::new(token).api_url("http://127.0.0.1:8081"))?;
+let bot = Bot::new(BotConfig::new(token).api_url("http://127.0.0.1:8081").backend(HttpBackend::Reqwest))?;
 ```
 
 根地址支持 HTTP/HTTPS 和路径前缀，不包含 `bot<token>` 或方法名。请求和长轮询可以直接使用自定义服务器；内置 `SetWebhook` 与 `WebhookConfig` 默认要求 HTTPS，本地服务器使用 HTTP 时需要显式调用 `allow_http()`；该开关只跳过客户端校验，`api.telegram.org` 云端仍要求 HTTPS。官方说明：[Using a local Bot API server](https://core.telegram.org/bots/api#using-a-local-bot-api-server)。
@@ -59,13 +65,13 @@ anyhow = "1"
 以下示例从进程环境变量读取 Bot Token 和目标聊天 ID：
 
 ```rust
-use jingzhe::{Bot, GetMe, ParseMode, SendMessage};
+use jingzhe::{Bot, BotConfig, GetMe, ParseMode, SendMessage};
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let token = std::env::var("TELEGRAM_BOT_TOKEN")
         .map_err(|_| anyhow::anyhow!("缺少 TELEGRAM_BOT_TOKEN，请设置 Bot Token"))?;
-    let bot = Bot::new(token)?;
+    let bot = Bot::new(BotConfig::new(token))?;
     let me = bot.request(GetMe::new()).await?;
 
     println!("机器人：{}，ID：{}", me.first_name, me.id);
@@ -78,7 +84,7 @@ async fn main() -> anyhow::Result<()> {
 }
 ```
 
-`Bot::new`、请求 Builder、按钮构造和处理器注册都不联网。只有显式异步调用执行网络操作。`Bot::client()` 提供可克隆的轻量 `ApiClient`，不包含路由和应用状态；Context 同样只共享该客户端。
+`Bot::new(BotConfig::new(token))`、请求 Builder、按钮构造和处理器注册都不联网。只有显式异步调用执行网络操作。`Bot::client()` 提供可克隆的轻量 `ApiClient`，不包含路由和应用状态；Context 同样只共享该客户端。
 
 扩展未来新增方法时，实现 `Request`，声明 `Response` 和 `Method::Custom("方法名")`，复用 JSON、多文件 multipart、超时、错误处理和日志。内置方法统一使用 `Method` 枚举。自定义方法名必须非空且只含 ASCII 字母和数字；本地上传文件通过 `Attachment::at` 和 `Request::attachments` 绑定到 JSON pointer，旧的单文件 `upload` 扩展仍可使用。
 
@@ -131,7 +137,7 @@ async fn inline_query(context: Context, query: InlineQuery) -> anyhow::Result<()
 }
 
 fn inline_bot(token: String) -> jingzhe::Result<Bot> {
-    Ok(Bot::new(token)?.event(inline_query))
+    Ok(Bot::new(BotConfig::new(token))?.event(inline_query))
 }
 ```
 
@@ -167,13 +173,13 @@ async fn open_settings(context: Context<AppState>) -> anyhow::Result<()> {
 
 状态通过 `Arc<State>` 共享，`state()` 返回 `&State`，不要求 State 实现 Clone，不为整个 State 自动加 Mutex。每次更新创建新 Context；跨消息流程和持久化由应用自己的状态或存储维护。
 
-使用 `Bot::new(token)?.state(state).command(start).command(open_settings)` 逐个注册。`.state(...)` 必须先于处理器注册。命令宏产生包含名称和说明的真实注册定义，不能将普通函数当作带元数据的命令。默认名称来自函数名，重复名称在 `validate()` 或启动前报错。`publish_commands().await` 才显式发布菜单，注册不会偷偷联网。
+使用 `Bot::new(BotConfig::new(token))?.state(state).command(start).command(open_settings)` 逐个注册。`.state(...)` 必须先于处理器注册。命令宏产生包含名称和说明的真实注册定义，不能将普通函数当作带元数据的命令。默认名称来自函数名，重复名称在 `validate()` 或启动前报错。运行器默认使用 `CommandMenuPolicy::BestEffort` 自动发布菜单；设置 `CommandMenuPolicy::Disabled` 可关闭自动发布。
 
 Context 提供 `state()`、`event()`、`message()`、`chat()`、`sender()`、`request()` 和 `reply()`。聊天和发送者均使用 Option 表示缺失。`reply()` 默认引用当前可访问且 ID 非零的消息；不可访问回调消息仍可向所属聊天发消息，但不引用原消息。没有聊天目标时返回参数错误，不伪造 ID。
 
 使用 `reply_with(text, None)` 禁用引用，或传入 `ReplyParameters` 显式控制引用。需要键盘、格式等参数时，使用 `context.request(SendMessage::new(...))`。
 
-完整可编译实现见 [`examples/polling.rs`](examples/polling.rs)。
+完整可编译实现见 [`examples/polling.rs`](https://github.com/Jixiangup/jingzhe/blob/main/examples/polling.rs)。
 
 ## 路由与错误行为
 
@@ -255,7 +261,7 @@ fn menu(chat_id: i64) -> SendMessage {
 
 空键盘、空行、空按钮文字、非 HTTPS Mini App 地址、重复 request_id、无效用户数量及占位文字长度在显式请求编码时返回 `Error::Encode`，不会联网。占位文字按 Unicode 字符计数，范围 1–64；request_id 在同一条消息中必须唯一，用户选择数量范围 1–10。
 
-运行 [`examples/polling.rs`](examples/polling.rs) 后，在私聊发送 `/keyboard`、`/hide_keyboard` 和 `/ask` 即可体验展示、移除和回复提示。
+运行 [`examples/polling.rs`](https://github.com/Jixiangup/jingzhe/blob/main/examples/polling.rs) 后，在私聊发送 `/keyboard`、`/hide_keyboard` 和 `/ask` 即可体验展示、移除和回复提示。
 
 官方文档：[ReplyKeyboardMarkup](https://core.telegram.org/bots/api#replykeyboardmarkup)、[KeyboardButton](https://core.telegram.org/bots/api#keyboardbutton)、[ReplyKeyboardRemove](https://core.telegram.org/bots/api#replykeyboardremove)、[ForceReply](https://core.telegram.org/bots/api#forcereply)。
 
@@ -289,7 +295,7 @@ cargo run -p jingzhe --features webhook --example webhook
 
 Webhook 在读取请求体前使用常量时间比较校验 `X-Telegram-Bot-Api-Secret-Token` 并取得处理容量：认证缺失或错误返回 401，满载返回 503。通过后再有界读取，超限返回 413，非法 JSON 返回 400；处理失败进入 on_error 并返回 500。**只有处理器成功完成后才返回 200**，不会将收到请求描述为业务已经完成。提高并发后，处理完成顺序不保证与 update_id 一致。
 
-已有 Axum 服务可使用 `bot.webhook_router(&config)?` 合并路由。这个方法不启动第二个服务，也不调用 setWebhook；应用需显式发布 Webhook，并负责已有服务器的监听、反向代理和生命周期。完整示例：[`examples/axum_integration.rs`](examples/axum_integration.rs)。
+已有 Axum 服务可使用 `bot.webhook_router(&config)?` 合并路由。这个方法不启动第二个服务，也不调用 setWebhook；应用需显式发布 Webhook，并负责已有服务器的监听、反向代理和生命周期。完整示例：[`examples/axum_integration.rs`](https://github.com/Jixiangup/jingzhe/blob/main/examples/axum_integration.rs)。
 
 其他 HTTP 框架可以解析 Update 后调用 `bot.process_update(update).await`；认证、体积限制、并发和成功响应时机由该应用管理。
 
@@ -299,7 +305,7 @@ Webhook 在读取请求体前使用常量时间比较校验 `X-Telegram-Bot-Api-
 
 ## 文件与 Mini App
 
-[`examples/files.rs`](examples/files.rs) 演示 `InputFile::path` 上传、`GetFile`、`download` 和复用 file_id。在进程环境中设置 `TELEGRAM_CHAT_ID` 与 `UPLOAD_PATH` 后运行：
+[`examples/files.rs`](https://github.com/Jixiangup/jingzhe/blob/main/examples/files.rs) 演示 `InputFile::path` 上传、`GetFile`、`download` 和复用 file_id。在进程环境中设置 `TELEGRAM_CHAT_ID` 与 `UPLOAD_PATH` 后运行：
 
 ```sh
 cargo run -p jingzhe --example files
@@ -307,7 +313,7 @@ cargo run -p jingzhe --example files
 
 `InputFile::file_id` 复用已有文件，`url` 由 Telegram 下载远程文件，`bytes` 上传内存字节，`path` 直到显式请求才有界读取本地文件。完整协议自动收集任意嵌套层级的上传文件，为相册、媒体缩略图、封面、富消息、贴纸、故事和 Webhook 证书生成独立 multipart 引用，JSON 参数保留官方字段名。
 
-默认每个文件上传和下载上限仍为 20 MiB，可通过 `bot.file_limits(50_000_000, 20_000_000)?` 调整；官方各接口限制仍适用，本地还限制图片不超过 10 MB、缩略图不超过 200 kB。上传文件会有界读入内存；`download` 返回完整字节，`download_to(&file, &mut writer).await?` 将下载分块写入异步目标，避免缓存整个文件，使用统一的 `File` 模型。失败可能留下部分输出，调用方负责目标的 flush、原子替换和清理。
+默认每个文件上传和下载上限仍为 20 MiB，可通过 `BotConfig::new(token).file_limits(50_000_000, 20_000_000)` 调整；官方各接口限制仍适用，本地还限制图片不超过 10 MB、缩略图不超过 200 kB。上传文件会有界读入内存；`download` 返回完整字节，`download_to(&file, &mut writer).await?` 将下载分块写入异步目标，避免缓存整个文件，使用统一的 `File` 模型。失败可能留下部分输出，调用方负责目标的 flush、原子替换和清理。
 
 Mini App 入口包括 `InlineButton::web_app`、`KeyboardButton::web_app`、`MenuButton::WebApp`、菜单设置、`WebAppData`、`AnswerWebAppQuery` 及预制消息/按钮保存方法。查询结果由 `InlineQueryResult` 和 `InputMessageContent` 统一建模。用户输入和 Mini App 数据仍需由业务验证。
 

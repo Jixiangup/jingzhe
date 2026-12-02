@@ -16,6 +16,7 @@ description: 本地开发、验证命令、问题反馈和文档维护方式。
 | `crates/jingzhe` | `jingzhe` | API 请求、数据模型、客户端、消息路由和运行器 |
 | `crates/http` | `jingzhe-http` | HTTP 后端、TLS、代理、multipart 和分块响应 |
 | `crates/macros` | `jingzhe-macros` | `command`、`event` 与 `CallbackData` 过程宏 |
+| `examples` | - | 可运行的完整示例，包括路由、文件、Webhook、Axum 和 PostgreSQL |
 | `website` | `jingzhe-docs` | Astro + Starlight 官网文档 |
 
 ## Rust 验证

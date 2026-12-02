@@ -14,7 +14,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use jingzhe::{Bot, GetMe};
+use jingzhe::{Bot, BotConfig, GetMe};
 use serde_json::json;
 use wiremock::{Mock, MockServer, ResponseTemplate, matchers::path};
 
@@ -65,7 +65,11 @@ async fn logs_include_request_context_and_redact_secrets() -> TestResult {
         .mount(&server)
         .await;
 
-    let bot = Bot::with_api_url_and_backend(TOKEN, &server.uri(), support::backend())?;
+    let bot = Bot::new(
+        BotConfig::new(TOKEN)
+            .api_url(server.uri())
+            .backend(support::backend()),
+    )?;
     let error = bot.request(GetMe::new()).await.err().ok_or("错误被忽略")?;
 
     assert!(!format!("{error:?} {error}").contains(TOKEN));
@@ -84,9 +88,12 @@ async fn logs_include_request_context_and_redact_secrets() -> TestResult {
     let proxy_url = proxy_connection
         .uri()
         .replacen("http://", "http://user:proxy-secret@", 1);
-    let proxied =
-        Bot::with_api_url_and_backend(TOKEN, "http://telegram.invalid", support::backend())?
-            .proxy_url_with_bypass(proxy_url, "")?;
+    let proxied = Bot::new(
+        BotConfig::new(TOKEN)
+            .api_url("http://telegram.invalid")
+            .backend(support::backend()),
+    )?
+    .proxy_url_with_bypass(proxy_url, "")?;
     assert!(proxied.request(GetMe::new()).await.is_err());
 
     let bytes = buffer

@@ -3,6 +3,36 @@ title: 配置与日志
 description: 示例配置的优先级、环境变量、超时、代理和 tracing 日志。
 ---
 
+## BotConfig
+
+Bot 使用 `BotConfig` 构造。Token 必填，其他设置均有默认值：
+
+```rust
+use std::time::Duration;
+
+use jingzhe::{Bot, BotConfig, CommandMenuPolicy, HttpBackend};
+
+let config = BotConfig::new(token)
+    .api_url("https://api.telegram.org")
+    .backend(HttpBackend::Reqwest)
+    .request_timeout(Duration::from_secs(30))
+    .proxy_url("http://127.0.0.1:7890")
+    .file_limits(50_000_000, 20_000_000)
+    .command_menu_policy(CommandMenuPolicy::BestEffort);
+
+let bot = Bot::new(config)?;
+```
+
+命令菜单策略决定 `run_polling` 和 `run_webhook` 校验注册后如何处理命令菜单：
+
+| 策略 | 行为 |
+| --- | --- |
+| `BestEffort` | 尝试发布；失败只记录日志并继续运行。这是默认值。 |
+| `Required` | 尝试发布；失败则阻止运行器启动。 |
+| `Disabled` | 不自动发布。需要时显式调用 `publish_commands()`。 |
+
+没有注册命令时会跳过自动发布，避免没有命令定义的部署清除已有的 Telegram 菜单。
+
 ## 配置优先级
 
 示例在运行目录读取可选的 `config.toml` 和 `.env`：

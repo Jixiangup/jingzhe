@@ -15,6 +15,7 @@
 | [`crates/jingzhe`](crates/jingzhe/README.md) | `jingzhe` | API 请求、数据模型、客户端、消息路由和运行器 |
 | [`crates/http`](crates/http/README.md) | `jingzhe-http` | HTTP 后端、TLS、代理、multipart 编码和分块响应 |
 | [`crates/macros`](crates/macros/README.md) | `jingzhe-macros` | `command`、`event` 属性宏和 `CallbackData` 派生宏 |
+| [`examples`](examples/) | - | 可运行的完整示例，包括路由、文件、Webhook 和 PostgreSQL |
 
 编码约定见 [`AGENTS.md`](AGENTS.md)。依赖在根 `Cargo.toml` 的 `[workspace.dependencies]` 中声明，成员通过 `workspace = true` 引用。crate 入口文件与目录同名，模块使用 `foo.rs` 配合 `foo/` 组织。
 

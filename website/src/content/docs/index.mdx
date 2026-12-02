@@ -39,6 +39,12 @@ Jingzhe combines Telegram Bot API requests, command handling, typed event routin
   </Card>
 </CardGrid>
 
+:::caution[Pre-1.0 breaking changes]
+Bot construction now uses `Bot::new(BotConfig::new(token))`; the token-only `Bot::new(token)` and `Bot::with_*` constructors were removed. Configure the API URL, backend, timeout, proxy, file limits, polling, and command menu behavior through `BotConfig`.
+
+`run_polling` and `run_webhook` now publish registered command menus with `CommandMenuPolicy::BestEffort` by default. Publication failures are logged and do not stop the runner. Use `CommandMenuPolicy::Required` to fail startup or `CommandMenuPolicy::Disabled` to opt out.
+:::
+
 ## Current version
 
 The current release is **0.1.0**, targeting **Telegram Bot API 10.5**. Every Rust method and type links to the corresponding Telegram documentation.

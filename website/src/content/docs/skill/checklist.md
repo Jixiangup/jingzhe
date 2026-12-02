@@ -44,7 +44,8 @@ Use this checklist when reviewing code generated with the official Jingzhe skill
 - Webhook code enables the `webhook` feature.
 - Webhook URLs are HTTPS for the Telegram cloud API.
 - Duplicate delivery and restarts are considered.
-- Command menu publication is explicit when required.
+- The `CommandMenuPolicy` matches the required startup behavior.
+- Automatic command publication is disabled when scoped or localized menus are managed elsewhere.
 
 ## Verification
 

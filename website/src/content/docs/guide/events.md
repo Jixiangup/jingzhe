@@ -23,7 +23,7 @@ Register generated `EventDefinition` values explicitly with `.event(...)`:
 
 ```rust title="src/main.rs"
 use jingzhe::{
-    AnswerInlineQuery, Bot, Context, InlineQuery, InlineQueryResultArticle,
+    AnswerInlineQuery, Bot, BotConfig, Context, InlineQuery, InlineQueryResultArticle,
     InputTextMessageContent, UpdateEvent, event,
 };
 
@@ -49,12 +49,12 @@ async fn main() -> anyhow::Result<()> {
     let token = std::env::var("TELEGRAM_BOT_TOKEN")
         .map_err(|_| anyhow::anyhow!("Set TELEGRAM_BOT_TOKEN"))?;
 
-    Bot::new(token)?.event(inline_query).run_polling().await?;
+    Bot::new(BotConfig::new(token))?.event(inline_query).run_polling().await?;
     Ok(())
 }
 ```
 
-The repository also contains a complete [`events`](https://github.com/Jixiangup/jingzhe/blob/main/crates/jingzhe/examples/events.rs) example covering message, inline-query, and callback-query handlers.
+The repository also contains a complete [`events`](https://github.com/Jixiangup/jingzhe/blob/main/examples/events.rs) example covering message, inline-query, and callback-query handlers.
 
 ## Handler contract
 
@@ -74,7 +74,7 @@ The macro generates a constant with the same name as the function, just like `#[
 Call `.state(...)` before registering handlers:
 
 ```rust
-let bot = Bot::new(token)?
+let bot = Bot::new(BotConfig::new(token))?
     .state(AppState::new())
     .event(message_event)
     .event(inline_query_event)
@@ -252,9 +252,9 @@ These events generally require the bot to be an administrator and may need the f
 Receiving an event type is a Telegram delivery decision, not only a local routing decision. For long polling, configure `allowed_updates` explicitly when you need restricted delivery:
 
 ```rust
-use jingzhe::{Bot, PollingConfig};
+use jingzhe::{Bot, BotConfig, PollingConfig};
 
-let bot = Bot::new(token)?.polling_config(
+let config = BotConfig::new(token).polling_config(
     PollingConfig::new().allowed_updates([
         "message",
         "callback_query",
@@ -262,6 +262,7 @@ let bot = Bot::new(token)?.polling_config(
         "message_reaction",
     ]),
 );
+let bot = Bot::new(config)?;
 ```
 
 Typical requirements:

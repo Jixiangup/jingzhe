@@ -9,12 +9,12 @@ Telegram 支持使用自行运行的**本地 Bot API 服务器**，替代 `api.t
 
 官方文档：[Using a local Bot API server](https://core.telegram.org/bots/api#using-a-local-bot-api-server)。
 
-惊蛰通过 `Bot::with_api_url` 连接兼容的 API 根地址：
+惊蛰通过 `BotConfig::api_url` 连接兼容的 API 根地址：
 
 ```rust
-use jingzhe::Bot;
+use jingzhe::{Bot, BotConfig};
 
-let bot = Bot::with_api_url(token, "http://127.0.0.1:8081")?;
+let bot = Bot::new(BotConfig::new(token).api_url("http://127.0.0.1:8081"))?;
 ```
 
 这里的地址是 API 根地址，不要包含 `bot<token>` 或方法名。
@@ -24,16 +24,12 @@ let bot = Bot::with_api_url(token, "http://127.0.0.1:8081")?;
 同时编译 `reqwest` 和 `ureq` 时，需要显式选择后端：
 
 ```rust
-use jingzhe::{Bot, HttpBackend};
+use jingzhe::{Bot, BotConfig, HttpBackend};
 
-let bot = Bot::with_api_url_and_backend(
-    token,
-    "http://127.0.0.1:8081",
-    HttpBackend::Reqwest,
-)?;
+let bot = Bot::new(BotConfig::new(token).api_url("http://127.0.0.1:8081").backend(HttpBackend::Reqwest))?;
 ```
 
-`ApiClient` 也提供相同的构造函数。
+如果应用需要独立的客户端，`ApiClient` 仍提供自己的构造器。
 
 ## 地址规则与路径前缀
 
@@ -46,7 +42,7 @@ API 根地址必须：
 支持并保留路径前缀：
 
 ```rust
-let bot = Bot::with_api_url(token, "http://127.0.0.1:8081/telegram")?;
+let bot = Bot::new(BotConfig::new(token).api_url("http://127.0.0.1:8081/telegram"))?;
 ```
 
 请求会追加为 `bot<token>/<方法名>`。
@@ -56,13 +52,13 @@ let bot = Bot::with_api_url(token, "http://127.0.0.1:8081/telegram")?;
 Telegram 官方本地 Bot API 服务器允许 HTTP Webhook、本地 IP 和任意端口。惊蛰默认仍要求 HTTPS，需要显式开启 HTTP：
 
 ```rust
-use jingzhe::{Bot, WebhookConfig};
+use jingzhe::{Bot, BotConfig, WebhookConfig};
 
 let webhook = WebhookConfig::new("http://127.0.0.1:3000/telegram")
     .allow_http()
     .secret_token(secret);
 
-Bot::with_api_url(token, "http://127.0.0.1:8081")?
+Bot::new(BotConfig::new(token).api_url("http://127.0.0.1:8081"))?
     .run_webhook(webhook)
     .await?;
 ```
@@ -88,7 +84,7 @@ bot.request(
 惊蛰默认上传和下载上限均为 20 MiB。本地服务器和部署环境允许时，可以调高客户端限制：
 
 ```rust
-let bot = bot.file_limits(2_000_000_000, 2_000_000_000)?;
+let bot = Bot::new(BotConfig::new(token).file_limits(2_000_000_000, 2_000_000_000))?;
 ```
 
 Telegram 官方方法和本地服务器限制仍然适用。

@@ -190,6 +190,7 @@ impl<ApplicationState: Send + Sync + 'static> Bot<ApplicationState> {
         config: WebhookConfig,
         shutdown: impl Future<Output = io::Result<()>> + Send + 'static,
     ) -> Result<(), RunError> {
+        self.prepare_to_run().await?;
         let router = self.webhook_router(&config)?;
         let address = config
             .listen

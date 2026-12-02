@@ -1,4 +1,4 @@
-use std::{collections::HashSet, future::Future, sync::Arc, time::Duration};
+use std::{collections::HashSet, fmt, future::Future, sync::Arc, time::Duration};
 
 use tokio::{io::AsyncWrite, sync::OnceCell};
 
@@ -8,6 +8,152 @@ use crate::{
     Request, Result, SetMyCommands, Update,
     router::{HandlerFuture, MessageRoute, Router},
 };
+
+const DEFAULT_API_URL: &str = "https://api.telegram.org";
+
+/// 启动运行器时如何处理已注册的命令菜单。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CommandMenuPolicy {
+    /// 不自动发布命令菜单，仍可显式调用 [`Bot::publish_commands`]。
+    Disabled,
+
+    /// 启动时尝试发布命令菜单；失败记录错误日志并继续运行，默认策略。
+    #[default]
+    BestEffort,
+
+    /// 启动时发布命令菜单；失败则阻止运行器启动。
+    Required,
+}
+
+#[derive(Clone, Default)]
+enum ProxyConfig {
+    #[default]
+    Environment,
+    Disabled,
+    Explicit {
+        url: String,
+        bypass: Option<String>,
+    },
+}
+
+/// 机器人构造配置。
+///
+/// 使用 [`Self::new`] 创建默认配置，再通过 Builder 方法自定义 API 地址、
+/// 后端、超时、代理、文件限制和命令菜单策略。
+pub struct BotConfig {
+    token: String,
+    api_url: String,
+    backend: Option<HttpBackend>,
+    request_timeout: Option<Duration>,
+    proxy: ProxyConfig,
+    file_limits: Option<(usize, usize)>,
+    bot_username: Option<String>,
+    polling: PollingConfig,
+    command_menu_policy: CommandMenuPolicy,
+}
+
+impl BotConfig {
+    /// 使用官方 Telegram API 和默认配置创建机器人配置，不联网。
+    pub fn new(token: impl Into<String>) -> Self {
+        Self {
+            token: token.into(),
+            api_url: DEFAULT_API_URL.into(),
+            backend: None,
+            request_timeout: None,
+            proxy: ProxyConfig::Environment,
+            file_limits: None,
+            bot_username: None,
+            polling: PollingConfig::default(),
+            command_menu_policy: CommandMenuPolicy::default(),
+        }
+    }
+
+    /// 设置 Bot API 根地址，支持本地服务器和兼容服务。
+    pub fn api_url(mut self, api_url: impl Into<String>) -> Self {
+        self.api_url = api_url.into();
+        self
+    }
+
+    /// 显式选择 HTTP 后端；不设置时由当前启用的 feature 自动选择。
+    pub fn backend(mut self, backend: HttpBackend) -> Self {
+        self.backend = Some(backend);
+        self
+    }
+
+    /// 设置单次请求总超时，默认 30 秒。
+    pub fn request_timeout(mut self, timeout: Duration) -> Self {
+        self.request_timeout = Some(timeout);
+        self
+    }
+
+    /// 设置显式 HTTP/HTTPS 代理。
+    pub fn proxy_url(mut self, url: impl Into<String>) -> Self {
+        self.proxy = ProxyConfig::Explicit {
+            url: url.into(),
+            bypass: None,
+        };
+        self
+    }
+
+    /// 设置代理及 NO_PROXY 风格的绕过列表。
+    pub fn proxy_url_with_bypass(
+        mut self,
+        url: impl Into<String>,
+        bypass: impl Into<String>,
+    ) -> Self {
+        self.proxy = ProxyConfig::Explicit {
+            url: url.into(),
+            bypass: Some(bypass.into()),
+        };
+        self
+    }
+
+    /// 禁用环境代理和系统代理。
+    pub fn no_proxy(mut self) -> Self {
+        self.proxy = ProxyConfig::Disabled;
+        self
+    }
+
+    /// 设置文件上传和下载上限，默认各 20 MiB。
+    pub fn file_limits(mut self, upload: usize, download: usize) -> Self {
+        self.file_limits = Some((upload, download));
+        self
+    }
+
+    /// 显式提供机器人用户名，避免首次处理定向命令时调用 getMe。
+    pub fn bot_username(mut self, username: impl Into<String>) -> Self {
+        self.bot_username = Some(username.into());
+        self
+    }
+
+    /// 设置长轮询配置。
+    pub fn polling_config(mut self, polling: PollingConfig) -> Self {
+        self.polling = polling;
+        self
+    }
+
+    /// 设置运行器启动时的命令菜单发布策略。
+    pub fn command_menu_policy(mut self, policy: CommandMenuPolicy) -> Self {
+        self.command_menu_policy = policy;
+        self
+    }
+}
+
+impl fmt::Debug for BotConfig {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("BotConfig")
+            .field("token", &"[REDACTED]")
+            .field("api_url", &self.api_url)
+            .field("backend", &self.backend)
+            .field("request_timeout", &self.request_timeout)
+            .field("file_limits", &self.file_limits)
+            .field("bot_username", &self.bot_username)
+            .field("polling", &self.polling)
+            .field("command_menu_policy", &self.command_menu_policy)
+            .finish_non_exhaustive()
+    }
+}
 
 /// 统一的机器人入口，可直接请求 API，也可显式注册和运行事件处理器。
 ///
@@ -19,6 +165,7 @@ pub struct Bot<State = ()> {
     pub(crate) router: Arc<Router<State>>,
     pub(crate) username: Arc<OnceCell<Option<String>>>,
     pub(crate) polling: PollingConfig,
+    pub(crate) command_menu_policy: CommandMenuPolicy,
 }
 
 impl<State> Clone for Bot<State> {
@@ -29,6 +176,7 @@ impl<State> Clone for Bot<State> {
             router: self.router.clone(),
             username: self.username.clone(),
             polling: self.polling.clone(),
+            command_menu_policy: self.command_menu_policy,
         }
     }
 }
@@ -43,45 +191,77 @@ impl<State> std::fmt::Debug for Bot<State> {
 }
 
 impl Bot {
-    /// 使用官方 Telegram 服务和默认环境代理创建 Bot，不联网验证 Token。
+    /// 使用 [`BotConfig`] 创建 Bot，不联网验证 Token。
+    ///
+    /// 简单场景使用 `BotConfig::new(token)`；需要自定义 API 地址、HTTP 后端、
+    /// 超时、代理、文件限制或命令菜单策略时使用对应 Builder 方法。
     /// 官方文档：<https://core.telegram.org/bots/api#authorizing-your-bot>。
     ///
     /// # 错误
     /// Token 结构或 HTTP 客户端配置无效、未启用后端或存在多个后端时返回明确错误。
-    pub fn new(token: impl Into<String>) -> Result<Self> {
-        Self::with_api_url(token, "https://api.telegram.org")
+    pub fn new(config: BotConfig) -> Result<Self> {
+        let BotConfig {
+            token,
+            api_url,
+            backend,
+            request_timeout,
+            proxy,
+            file_limits,
+            bot_username,
+            polling,
+            command_menu_policy,
+        } = config;
+
+        let mut client = match backend {
+            Some(backend) => ApiClient::with_api_url_and_backend(token, &api_url, backend)?,
+            None => ApiClient::with_api_url(token, &api_url)?,
+        };
+
+        if let Some(timeout) = request_timeout {
+            client = client.request_timeout(timeout)?;
+        }
+
+        client = match proxy {
+            ProxyConfig::Environment => client,
+            ProxyConfig::Disabled => client.no_proxy()?,
+            ProxyConfig::Explicit { url, bypass: None } => client.proxy_url(url)?,
+            ProxyConfig::Explicit {
+                url,
+                bypass: Some(bypass),
+            } => client.proxy_url_with_bypass(url, bypass)?,
+        };
+
+        if let Some((upload, download)) = file_limits {
+            client = client.file_limits(upload, download)?;
+        }
+
+        let mut bot = Self::from_client(client);
+        bot.polling = polling;
+        bot.command_menu_policy = command_menu_policy;
+
+        if let Some(username) = bot_username {
+            bot = bot.with_configured_username(username);
+        }
+
+        Ok(bot)
     }
 
-    /// 使用自定义 Bot API 根地址，支持本地服务器和模拟服务。
-    /// 官方文档：<https://core.telegram.org/bots/api#using-a-local-bot-api-server>。
-    ///
-    /// # 错误
-    /// Token、地址或 HTTP 客户端配置无效、未启用后端或存在多个后端时返回错误。
-    pub fn with_api_url(token: impl Into<String>, api_url: &str) -> Result<Self> {
-        Ok(Self::from_client(ApiClient::with_api_url(token, api_url)?))
-    }
+    fn with_configured_username(mut self, username: String) -> Self {
+        let username = username.strip_prefix('@').unwrap_or(&username).to_owned();
 
-    /// 使用官方 Telegram 服务和显式指定的 HTTP 后端创建 Bot，不联网。
-    ///
-    /// # 错误
-    /// Token 无效、后端未启用或客户端配置失败时返回错误。
-    pub fn with_backend(token: impl Into<String>, backend: HttpBackend) -> Result<Self> {
-        Ok(Self::from_client(ApiClient::with_backend(token, backend)?))
-    }
+        if username.is_empty()
+            || username.len() > 32
+            || !username
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+        {
+            Arc::make_mut(&mut self.router)
+                .registration_errors
+                .push("机器人用户名须为 1–32 个字母、数字或下划线");
+        }
 
-    /// 使用自定义 API 根地址和显式指定的 HTTP 后端创建 Bot，不联网。
-    /// 官方文档：<https://core.telegram.org/bots/api#using-a-local-bot-api-server>。
-    ///
-    /// # 错误
-    /// Token、根地址、后端或客户端配置无效时返回错误。
-    pub fn with_api_url_and_backend(
-        token: impl Into<String>,
-        api_url: &str,
-        backend: HttpBackend,
-    ) -> Result<Self> {
-        Ok(Self::from_client(ApiClient::with_api_url_and_backend(
-            token, api_url, backend,
-        )?))
+        self.username = Arc::new(OnceCell::new_with(Some(Some(username))));
+        self
     }
 
     fn from_client(client: ApiClient) -> Self {
@@ -91,6 +271,7 @@ impl Bot {
             router: Arc::new(Router::default()),
             username: Arc::new(OnceCell::new()),
             polling: PollingConfig::default(),
+            command_menu_policy: CommandMenuPolicy::default(),
         }
     }
 
@@ -120,6 +301,7 @@ impl Bot {
             router: Arc::new(router),
             username: self.username,
             polling: self.polling,
+            command_menu_policy: self.command_menu_policy,
         }
     }
 }

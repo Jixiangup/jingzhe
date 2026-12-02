@@ -30,7 +30,7 @@ async fn send_document(bot: &Bot, chat_id: i64) -> jingzhe::Result<()> {
 默认每个文件上传和下载上限为 **20 MiB**，可调整：
 
 ```rust
-let bot = bot.file_limits(50_000_000, 20_000_000)?;
+let bot = Bot::new(BotConfig::new(token).file_limits(50_000_000, 20_000_000))?;
 ```
 
 官方接口限制仍然适用。本地还会限制图片不超过 10 MB、缩略图不超过 200 kB。上传文件会有界读入内存。
@@ -45,7 +45,7 @@ bot.download_to(&file, &mut writer).await?;
 
 失败可能留下部分输出。调用方负责目标的 flush、原子替换和清理。
 
-仓库中的 [`examples/files.rs`](https://github.com/Jixiangup/jingzhe/blob/main/crates/jingzhe/examples/files.rs) 演示了 `InputFile::path`、`GetFile`、`download` 和复用 `file_id`。
+仓库中的 [`examples/files.rs`](https://github.com/Jixiangup/jingzhe/blob/main/examples/files.rs) 演示了 `InputFile::path`、`GetFile`、`download` 和复用 `file_id`。
 
 ## Mini App
 

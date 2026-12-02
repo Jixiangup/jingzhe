@@ -8,13 +8,13 @@ description: 使用类型化请求、统一模型和 Builder 调用 Telegram Bot
 所有请求和模型都直接从 `jingzhe` 导入。下面的代码读取机器人信息，并向指定聊天发送一条 HTML 消息：
 
 ```rust title="src/main.rs"
-use jingzhe::{Bot, GetMe, ParseMode, SendMessage};
+use jingzhe::{Bot, BotConfig, GetMe, ParseMode, SendMessage};
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let token = std::env::var("TELEGRAM_BOT_TOKEN")
         .map_err(|_| anyhow::anyhow!("缺少 TELEGRAM_BOT_TOKEN，请设置 Bot Token"))?;
-    let bot = Bot::new(token)?;
+    let bot = Bot::new(BotConfig::new(token))?;
     let me = bot.request(GetMe::new()).await?;
 
     println!("机器人：{}，ID：{}", me.first_name, me.id);

@@ -44,7 +44,8 @@ description: 检查 AI 生成的惊蛰代码是否正确使用 API、路由、�
 - Webhook 代码启用了 `webhook` feature。
 - 连接 Telegram 云端 API 时使用 HTTPS。
 - 已考虑重复投递和重启。
-- 需要命令菜单时显式调用发布操作。
+- `CommandMenuPolicy` 与所需的启动行为一致。
+- 由应用自行管理作用域或本地化菜单时，关闭自动发布。
 
 ## 验证
 

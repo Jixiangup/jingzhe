@@ -10,7 +10,7 @@ use std::{
 
 use tempfile::tempdir;
 
-#[path = "../examples/get_me/config.rs"]
+#[path = "../../../examples/get_me/config.rs"]
 mod config;
 
 use config::{Config, ConfigError};

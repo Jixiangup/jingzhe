@@ -8,13 +8,13 @@ description: Call the Telegram Bot API with typed requests, shared models, and b
 All requests and models are imported directly from `jingzhe`. The following example reads bot information and sends an HTML message to a chat:
 
 ```rust title="src/main.rs"
-use jingzhe::{Bot, GetMe, ParseMode, SendMessage};
+use jingzhe::{Bot, BotConfig, GetMe, ParseMode, SendMessage};
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let token = std::env::var("TELEGRAM_BOT_TOKEN")
         .map_err(|_| anyhow::anyhow!("Set TELEGRAM_BOT_TOKEN to the bot token"))?;
-    let bot = Bot::new(token)?;
+    let bot = Bot::new(BotConfig::new(token))?;
     let me = bot.request(GetMe::new()).await?;
 
     println!("Bot: {}, ID: {}", me.first_name, me.id);

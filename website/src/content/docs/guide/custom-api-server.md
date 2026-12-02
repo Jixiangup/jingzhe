@@ -9,12 +9,12 @@ Telegram supports running a **local Bot API server** instead of using the cloud 
 
 Official documentation: [Using a local Bot API server](https://core.telegram.org/bots/api#using-a-local-bot-api-server).
 
-Jingzhe connects to a compatible API root through `Bot::with_api_url`:
+Jingzhe connects to a compatible API root through `BotConfig::api_url`:
 
 ```rust
-use jingzhe::Bot;
+use jingzhe::{Bot, BotConfig};
 
-let bot = Bot::with_api_url(token, "http://127.0.0.1:8081")?;
+let bot = Bot::new(BotConfig::new(token).api_url("http://127.0.0.1:8081"))?;
 ```
 
 The address is the API root. Do not include `bot<token>` or a method name.
@@ -24,16 +24,12 @@ The address is the API root. Do not include `bot<token>` or a method name.
 When both `reqwest` and `ureq` are compiled, select a backend explicitly:
 
 ```rust
-use jingzhe::{Bot, HttpBackend};
+use jingzhe::{Bot, BotConfig, HttpBackend};
 
-let bot = Bot::with_api_url_and_backend(
-    token,
-    "http://127.0.0.1:8081",
-    HttpBackend::Reqwest,
-)?;
+let bot = Bot::new(BotConfig::new(token).api_url("http://127.0.0.1:8081").backend(HttpBackend::Reqwest))?;
 ```
 
-The same constructors exist on `ApiClient`.
+`ApiClient` retains its own constructors for applications that need a standalone client.
 
 ## URL rules and path prefixes
 
@@ -46,7 +42,7 @@ The API root must:
 A path prefix is supported and preserved:
 
 ```rust
-let bot = Bot::with_api_url(token, "http://127.0.0.1:8081/telegram")?;
+let bot = Bot::new(BotConfig::new(token).api_url("http://127.0.0.1:8081/telegram"))?;
 ```
 
 Requests are appended under that prefix as `bot<token>/<method>`.
@@ -56,13 +52,13 @@ Requests are appended under that prefix as `bot<token>/<method>`.
 The official local Bot API server accepts HTTP webhook URLs, local IP addresses, and arbitrary ports. Jingzhe keeps HTTPS as the safe default and requires an explicit opt-in for HTTP:
 
 ```rust
-use jingzhe::{Bot, WebhookConfig};
+use jingzhe::{Bot, BotConfig, WebhookConfig};
 
 let webhook = WebhookConfig::new("http://127.0.0.1:3000/telegram")
     .allow_http()
     .secret_token(secret);
 
-Bot::with_api_url(token, "http://127.0.0.1:8081")?
+Bot::new(BotConfig::new(token).api_url("http://127.0.0.1:8081"))?
     .run_webhook(webhook)
     .await?;
 ```
@@ -88,7 +84,7 @@ Only call `allow_http()` when the API root is a trusted local or compatible self
 Jingzhe defaults to a 20 MiB upload and download limit. Increase the client limit when the local server and your deployment can support larger files:
 
 ```rust
-let bot = bot.file_limits(2_000_000_000, 2_000_000_000)?;
+let bot = Bot::new(BotConfig::new(token).file_limits(2_000_000_000, 2_000_000_000))?;
 ```
 
 The official method and server limits still apply.

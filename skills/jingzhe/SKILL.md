@@ -28,7 +28,7 @@ Useful local sources when the workspace contains the crate source:
 - `crates/jingzhe/src/context.rs`: per-update access and reply behavior
 - `crates/jingzhe/src/requests/`: typed API requests
 - `crates/jingzhe/src/types.rs` and `crates/jingzhe/src/types/`: Telegram models
-- `crates/jingzhe/examples/`: complete integration examples
+- `examples/`: complete integration examples
 
 ## Implementation workflow
 
@@ -56,15 +56,36 @@ Do not choose a lower-level API merely because it is shorter. Prefer the typed a
 Use one `Bot` value as the application entrypoint. Install state before registering any handler:
 
 ```rust
-let bot = Bot::new(token)?
+let bot = Bot::new(BotConfig::new(token))?
     .state(AppState::new())
     .command(start)
     .on_message(handle_message);
 ```
 
-`Bot::new`, request construction, handler registration, and state installation do not perform network I/O. Network work begins only when a request, `publish_commands`, or a runner is explicitly awaited.
+`Bot::new(BotConfig::new(token))`, request construction, handler registration, and state installation do not perform network I/O. Network work begins only when a request, `publish_commands`, or a runner is explicitly awaited.
 
-`Context` is created for one update and must not be treated as a persistent session. Put cross-message information in application state, a database, or another explicit store.
+### BotConfig and startup behavior
+
+`Bot::new` accepts only `BotConfig`. Use `BotConfig::new(token)` for defaults, then configure the API URL, HTTP backend, timeout, proxy, file limits, polling, and command menu policy on the config:
+
+```rust
+let config = BotConfig::new(token)
+    .api_url("https://api.telegram.org")
+    .command_menu_policy(CommandMenuPolicy::BestEffort);
+let bot = Bot::new(config)?;
+```
+
+`CommandMenuPolicy::BestEffort` is the default. `run_polling` and `run_webhook` validate registered commands, publish the menu when commands exist, log publication failures, and continue. Use `CommandMenuPolicy::Required` to make publication failure fatal or `CommandMenuPolicy::Disabled` to disable automatic publication. If no commands are registered, automatic publication is skipped.
+
+### Context and state
+
+`Context` is created for one update. It is request-scoped input and output, not a conversation store. Use it to inspect the update, access the shared state, call the shared client, and reply to the current chat. Do not store cross-message data on a `Context`.
+
+`State` is application-owned and shared by the Bot. Install it before any handler, and use it for configuration, clients, database pools, and other long-lived services. `State` must be `Send + Sync + 'static`, but does not need to implement `Clone`. The library shares `Arc<State>` and does not automatically wrap the whole state in a mutex.
+
+Use `Context::state()` for read access to state. If a service needs mutable data, put an explicit synchronization primitive or database/store inside the state instead of relying on `Context` or an implicit global lock. A PostgreSQL pool, for example, can be stored directly in state and cloned by the connection pool implementation.
+
+`Context::reply` quotes the current accessible message by default. Use `reply_with(text, None)` to disable the quote. Inline callbacks may not have a chat target, so do not assume `reply()` is available in every callback handler.
 
 ### 3. Register the correct routes
 
@@ -134,7 +155,7 @@ Only report commands as passing after running them. If a check cannot run, state
 - Keep text within 4096 characters and media captions within 1024 characters.
 - Long polling is sequential and does not deduplicate `update_id`. Webhook delivery can also duplicate updates. Make side effects idempotent where required.
 - Webhook requires the `webhook` feature. Use HTTPS for the Telegram cloud API; `allow_http()` is only for an explicitly local Bot API server.
-- `publish_commands()` is an explicit network operation. Registration does not publish the command menu.
+- `run_polling` and `run_webhook` validate registrations and apply `CommandMenuPolicy`. `BestEffort` logs publication failures and continues; `Required` aborts startup; `Disabled` skips automatic publication. `publish_commands()` remains available for explicit publication and also validates.
 
 ## Detailed references
 
@@ -147,4 +168,5 @@ External references:
 
 - [Telegram Bot API](https://core.telegram.org/bots/api)
 - [Jingzhe documentation](https://jingzhe.liujixiang.me/)
-- [Jingzhe examples](https://github.com/Jixiangup/jingzhe/tree/main/crates/jingzhe/examples)
+- [Context and state](https://jingzhe.liujixiang.me/skill/context-state/)
+- [Jingzhe examples](https://github.com/Jixiangup/jingzhe/tree/main/examples)

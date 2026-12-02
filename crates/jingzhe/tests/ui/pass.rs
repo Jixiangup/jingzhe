@@ -1,4 +1,4 @@
-use jingzhe::{Bot, Callback, CallbackData, Context, InlineQuery, Message, command, event};
+use jingzhe::{Bot, BotConfig, Callback, CallbackData, Context, InlineQuery, Message, command, event};
 
 struct State { greeting: String }
 
@@ -38,7 +38,7 @@ fn main() -> anyhow::Result<()> {
     } else {
         jingzhe::HttpBackend::Ureq
     };
-    let bot = Bot::with_backend("123456:COMPILE_TEST", backend)?
+    let bot = Bot::new(BotConfig::new("123456:COMPILE_TEST").backend(backend))?
         .state(State { greeting: "hello".into() })
         .command(begin)
         .event(inline_query)
@@ -50,7 +50,7 @@ fn main() -> anyhow::Result<()> {
         });
 
     bot.clone().validate()?;
-    Bot::with_backend("123456:COMPILE_TEST", backend)?.command(empty).validate()?;
+    Bot::new(BotConfig::new("123456:COMPILE_TEST").backend(backend))?.command(empty).validate()?;
     let data = Action::Page { page: 2 }.encode()?;
     assert!(Action::decode(&data)?.is_some());
     Ok(())

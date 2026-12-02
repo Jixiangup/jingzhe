@@ -16,13 +16,20 @@
   <a href="README.zh-CN.md">简体中文</a>
 </p>
 
+> [!WARNING]
+> **Pre-1.0 breaking changes**
+>
+> - Construct bots with `Bot::new(BotConfig::new(token))`. The token-only `Bot::new(token)` form and `Bot::with_api_url` / `Bot::with_backend` constructors were removed.
+> - Configure API URL, backend, timeout, proxy, file limits, polling, and command menu behavior through `BotConfig`.
+> - `run_polling` and `run_webhook` now publish registered command menus automatically with `CommandMenuPolicy::BestEffort`. Publication failures are logged and do not prevent the receiver from starting. Use `CommandMenuPolicy::Required` to fail startup or `CommandMenuPolicy::Disabled` to opt out.
+
 Jingzhe combines typed API requests, command routing, typed event handling, and message routing behind one `Bot` entry point. It targets **Telegram Bot API 10.5**.
 
 ## Documentation
 
 - [Documentation](https://jingzhe.liujixiang.me/) · [Documentation source](website/)
 - [API reference](https://docs.rs/jingzhe/0.1.0/jingzhe/)
-- [Examples](crates/jingzhe/examples/)
+- [Examples](examples/)
 - [Contributing](CONTRIBUTING.md)
 - [Telegram Bot API](https://core.telegram.org/bots/api)
 
@@ -40,7 +47,7 @@ The default features enable `reqwest` and `rustls-tls`. See the [installation gu
 
 ```rust
 use anyhow::{Context as _, Result};
-use jingzhe::{Bot, Context, command};
+use jingzhe::{Bot, BotConfig, Context, command};
 
 #[command(description = "Start")]
 async fn start(context: Context) -> Result<()> {
@@ -53,7 +60,7 @@ async fn main() -> Result<()> {
     let token = std::env::var("TELEGRAM_BOT_TOKEN")
         .context("Set TELEGRAM_BOT_TOKEN to the token from @BotFather")?;
 
-    Bot::new(token)?.command(start).run_polling().await?;
+    Bot::new(BotConfig::new(token))?.command(start).run_polling().await?;
     Ok(())
 }
 ```
@@ -66,7 +73,7 @@ Use `#[event(UpdateEvent::InlineQuery)]` to bind an update field and payload typ
 
 ```rust
 use jingzhe::{
-    AnswerInlineQuery, Bot, Context, InlineQuery, InlineQueryResultArticle,
+    AnswerInlineQuery, Bot, BotConfig, Context, InlineQuery, InlineQueryResultArticle,
     InputTextMessageContent, UpdateEvent, event,
 };
 
@@ -84,7 +91,7 @@ async fn inline_query(context: Context, query: InlineQuery) -> anyhow::Result<()
 }
 
 fn inline_bot(token: String) -> jingzhe::Result<Bot> {
-    Ok(Bot::new(token)?.event(inline_query))
+    Ok(Bot::new(BotConfig::new(token))?.event(inline_query))
 }
 ```
 

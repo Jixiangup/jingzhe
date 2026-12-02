@@ -25,7 +25,7 @@ const isChinese = lang === 'zh-CN';
 const { title = data.title, tagline, actions = [] } = data.hero || {};
 
 const quickStartCode = isChinese
-  ? `use jingzhe::{Bot, Context, command};
+  ? `use jingzhe::{Bot, BotConfig, Context, command};
 
 #[command(description = "开始使用")]
 async fn start(context: Context) -> anyhow::Result<()> {
@@ -35,14 +35,14 @@ async fn start(context: Context) -> anyhow::Result<()> {
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    Bot::new(token)?
+    Bot::new(BotConfig::new(token))?
         .command(start)
         .run_polling()
         .await?;
 
     Ok(())
 }`
-  : `use jingzhe::{Bot, Context, command};
+  : `use jingzhe::{Bot, BotConfig, Context, command};
 
 #[command(description = "Start")]
 async fn start(context: Context) -> anyhow::Result<()> {
@@ -52,7 +52,7 @@ async fn start(context: Context) -> anyhow::Result<()> {
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    Bot::new(token)?
+    Bot::new(BotConfig::new(token))?
         .command(start)
         .run_polling()
         .await?;

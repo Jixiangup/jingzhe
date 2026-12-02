@@ -6,7 +6,7 @@ Use these patterns as starting points. Adapt names and state to the existing pro
 
 ```rust
 use anyhow::{Context as _, Result};
-use jingzhe::{Bot, Context as BotContext, command};
+use jingzhe::{Bot, BotConfig, Context as BotContext, command};
 
 #[command(description = "Start the bot")]
 async fn start(context: BotContext) -> Result<()> {
@@ -17,9 +17,8 @@ async fn start(context: BotContext) -> Result<()> {
 #[tokio::main]
 async fn main() -> Result<()> {
     let token = std::env::var("TELEGRAM_BOT_TOKEN").context("set TELEGRAM_BOT_TOKEN")?;
-    let bot = Bot::new(token)?.command(start);
+    let bot = Bot::new(BotConfig::new(token))?.command(start);
 
-    bot.publish_commands().await?;
     bot.run_polling().await?;
     Ok(())
 }
@@ -40,12 +39,41 @@ async fn start(context: Context<AppState>) -> anyhow::Result<()> {
     Ok(())
 }
 
-let bot = Bot::new(token)?
+let bot = Bot::new(BotConfig::new(token))?
     .state(AppState { greeting: "Welcome".into() })
     .command(start);
 ```
 
 Do not clone the entire state into every handler. The Bot shares it through `Arc<State>`. Mutability must be explicit through the state type or a store.
+
+## Database pool in state
+
+Long-lived clients such as PostgreSQL pools belong in application state:
+
+```rust
+use sqlx::PgPool;
+
+struct AppState {
+    pool: PgPool,
+}
+
+async fn count_notes(context: Context<AppState>) -> anyhow::Result<()> {
+    let chat = context
+        .chat()
+        .ok_or_else(|| anyhow::anyhow!("command has no chat target"))?;
+    let count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM bot_notes WHERE chat_id = $1",
+    )
+    .bind(chat.id)
+    .fetch_one(&context.state().pool)
+    .await?;
+
+    context.reply(format!("notes: {count}")).await?;
+    Ok(())
+}
+```
+
+Keep the pool in state rather than creating a connection per update. Use migrations in production instead of initializing schema in the request path.
 
 ## Ordinary message fallback
 
@@ -90,7 +118,7 @@ async fn handle_action(
     Ok(())
 }
 
-let bot = Bot::new(token)?
+let bot = Bot::new(BotConfig::new(token))?
     .state(AppState::new())
     .callback::<Action>(handle_action)
     .on_callback(|context: Context<AppState>, callback: Callback<Option<String>>| async move {
@@ -132,7 +160,7 @@ jingzhe = { version = "0.1.0", features = ["webhook"] }
 ```
 
 ```rust
-let bot = Bot::new(token)?
+let bot = Bot::new(BotConfig::new(token))?
     .command(start)
     .run_webhook(
         WebhookConfig::new(public_url)

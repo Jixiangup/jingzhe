@@ -36,7 +36,9 @@ skills/jingzhe/
 ## What the skill improves
 
 - It makes the assistant inspect the installed version and features before using an API.
+- It uses `BotConfig` as the single construction path for API URL, backend, timeout, proxy, file limits, polling, and command menu policy.
 - It prevents common routing mistakes such as registering state after handlers or treating `Context` as persistent state.
+- It explains the `Context` and `State` boundary, including storing shared clients such as PostgreSQL pools.
 - It covers commands, typed events, typed callbacks, message fallbacks, Webhook, and long polling.
 - It requires explicit error propagation, formatting safety, and verification commands.
 - It keeps generated code aligned with the library's public abstractions instead of inventing adjacent APIs.

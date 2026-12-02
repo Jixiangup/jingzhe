@@ -36,6 +36,7 @@ Static output is written to `dist/`. The production site URL is configured as `h
 - `src/styles/graphite-*.json`: dark and light syntax-highlighting themes.
 - `astro.config.mjs`: locales, navigation, and Starlight integration.
 - `ec.config.mjs`: Expressive Code configuration.
+- `../examples/`: runnable examples linked from the documentation.
 
 When adding a page, create the English file and the matching Chinese file under `zh-cn/`. Add the navigation entry to `astro.config.mjs` with a `translations` value for `zh-CN`.
 

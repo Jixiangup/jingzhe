@@ -30,7 +30,7 @@ async fn send_document(bot: &Bot, chat_id: i64) -> jingzhe::Result<()> {
 The default upload and download limit is **20 MiB** per file and can be adjusted:
 
 ```rust
-let bot = bot.file_limits(50_000_000, 20_000_000)?;
+let bot = Bot::new(BotConfig::new(token).file_limits(50_000_000, 20_000_000))?;
 ```
 
 Official per-method limits still apply. Local validation also limits images to 10 MB and thumbnails to 200 kB. Uploaded files are read into memory with a bound.
@@ -45,7 +45,7 @@ bot.download_to(&file, &mut writer).await?;
 
 A failed download may leave partial output. The caller is responsible for flushing, atomic replacement, and cleanup.
 
-The repository example [`examples/files.rs`](https://github.com/Jixiangup/jingzhe/blob/main/crates/jingzhe/examples/files.rs) demonstrates `InputFile::path`, `GetFile`, `download`, and reusing a `file_id`.
+The repository example [`examples/files.rs`](https://github.com/Jixiangup/jingzhe/blob/main/examples/files.rs) demonstrates `InputFile::path`, `GetFile`, `download`, and reusing a `file_id`.
 
 ## Mini Apps
 

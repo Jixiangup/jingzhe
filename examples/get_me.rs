@@ -2,7 +2,7 @@
 
 use std::{env, error::Error, path::Path, process::ExitCode};
 
-use jingzhe::{Bot, GetMe};
+use jingzhe::{Bot, BotConfig, GetMe};
 use tracing::debug;
 
 #[path = "get_me/config.rs"]
@@ -45,14 +45,16 @@ fn run() -> Result<(), Box<dyn Error + Send + Sync>> {
         .map_err(|error| format!("创建示例的 Tokio 运行时失败：{error}"))?;
 
     runtime.block_on(async move {
-        let mut bot = Bot::new(config.token)?.request_timeout(config.request_timeout)?;
+        let mut bot_config = BotConfig::new(config.token).request_timeout(config.request_timeout);
 
         if let Some(proxy) = config.proxy_url {
-            bot = match config.no_proxy {
-                Some(bypass) => bot.proxy_url_with_bypass(proxy, bypass)?,
-                None => bot.proxy_url(proxy)?,
+            bot_config = match config.no_proxy {
+                Some(bypass) => bot_config.proxy_url_with_bypass(proxy, bypass),
+                None => bot_config.proxy_url(proxy),
             };
         }
+
+        let bot = Bot::new(bot_config)?;
 
         let me = bot.request(GetMe::new()).await?;
 

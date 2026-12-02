@@ -31,7 +31,7 @@ A small bot should stay structurally simple:
 
 ```rust
 use anyhow::{Context as _, Result};
-use jingzhe::{Bot, Context as BotContext, command};
+use jingzhe::{Bot, BotConfig, Context as BotContext, command};
 
 #[command(description = "Start the bot")]
 async fn start(context: BotContext) -> Result<()> {
@@ -42,13 +42,14 @@ async fn start(context: BotContext) -> Result<()> {
 #[tokio::main]
 async fn main() -> Result<()> {
     let token = std::env::var("TELEGRAM_BOT_TOKEN").context("set TELEGRAM_BOT_TOKEN")?;
-    let bot = Bot::new(token)?.command(start);
+    let bot = Bot::new(BotConfig::new(token))?.command(start);
 
-    bot.publish_commands().await?;
     bot.run_polling().await?;
     Ok(())
 }
 ```
+
+With registered commands, `run_polling` publishes the command menu with `CommandMenuPolicy::BestEffort` by default. A publication failure is logged and polling continues. Use `CommandMenuPolicy::Required` or `CommandMenuPolicy::Disabled` to change that behavior.
 
 Do not add an AI provider, session runtime, or unrelated abstraction just because a general-purpose coding assistant is involved. The skill is about using `jingzhe` correctly.
 

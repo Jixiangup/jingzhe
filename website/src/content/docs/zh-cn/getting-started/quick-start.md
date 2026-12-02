@@ -19,11 +19,15 @@ cp -n .env.example .env
 
 ## 编写机器人
 
+:::caution[1.0 之前的不兼容变更]
+使用 `Bot::new(BotConfig::new(token))` 构造 Bot。已移除仅接收 Token 的 `Bot::new(token)`，以及 `Bot::with_api_url` / `Bot::with_backend` 构造器。运行器现在默认使用 `CommandMenuPolicy::BestEffort` 自动发布命令菜单；发布失败只记录日志，不会阻止运行。
+:::
+
 将以下代码保存为应用的 `src/main.rs`：
 
 ```rust title="src/main.rs"
 use anyhow::{Context as _, Result};
-use jingzhe::{Bot, Context, command};
+use jingzhe::{Bot, BotConfig, Context, command};
 
 #[command(description = "开始使用")]
 async fn start(context: Context) -> Result<()> {
@@ -36,13 +40,13 @@ async fn main() -> Result<()> {
     let token = std::env::var("TELEGRAM_BOT_TOKEN")
         .context("请设置 TELEGRAM_BOT_TOKEN，可从 @BotFather 获取 Bot Token")?;
 
-    Bot::new(token)?.command(start).run_polling().await?;
+    Bot::new(BotConfig::new(token))?.command(start).run_polling().await?;
 
     Ok(())
 }
 ```
 
-`Bot::new`、命令注册和请求构造都不联网。`run_polling` 启动后才执行网络操作。
+`Bot::new`、命令注册和请求构造都不联网。`run_polling` 启动后才执行网络操作；存在已注册命令时，它会先尝试发布命令菜单。
 
 ## 运行
 

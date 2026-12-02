@@ -24,14 +24,14 @@ jingzhe = { version = "0.1.0", default-features = false, features = ["ureq", "na
 | `rustls-tls` | 为已启用的后端启用 Rustls | 是 |
 | `native-tls` | 为已启用的后端启用 Native TLS | 否 |
 
-只有一个 HTTP 后端时，`Bot::new(token)` 自动选择。没有后端或同时启用两个后端时，构造返回错误。
+只有一个 HTTP 后端时，`BotConfig::new(token)` 自动选择。没有后端或同时启用两个后端时，构造返回错误。
 
 显式选择后端：
 
 ```rust
-use jingzhe::{Bot, HttpBackend};
+use jingzhe::{Bot, BotConfig, HttpBackend};
 
-let bot = Bot::with_backend(token, HttpBackend::Reqwest)?;
+let bot = Bot::new(BotConfig::new(token).backend(HttpBackend::Reqwest))?;
 ```
 
 选择未编译的后端会报错。双后端构建显式选择后，`tracing` 会提示可以关闭另一个后端的 feature。`bot.client().backend()` 可查询当前后端。
@@ -63,11 +63,11 @@ export HTTPS_PROXY=http://127.0.0.1:7890
 也可以显式配置：
 
 ```rust
-let bot = bot.proxy_url("http://127.0.0.1:7890")?;
-let bot = bot.proxy_url_with_bypass(proxy, bypass)?;
-let bot = bot.no_proxy();
+let config = BotConfig::new(token)
+    .proxy_url_with_bypass("http://127.0.0.1:7890", "localhost");
+let bot = Bot::new(config)?;
 ```
 
-当前显式代理仅支持 HTTP/HTTPS，未启用 SOCKS。NO_PROXY 的匹配规则由各后端解释。
+不需要绕过列表时使用 `proxy_url(...)`；需要禁用环境代理和系统代理时使用 `no_proxy()`。当前显式代理仅支持 HTTP/HTTPS，未启用 SOCKS。NO_PROXY 的匹配规则由各后端解释。
 
 更完整的传输层说明见 [`crates/http/README.md`](https://github.com/Jixiangup/jingzhe/blob/main/crates/http/README.md)。

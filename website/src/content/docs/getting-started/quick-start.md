@@ -19,11 +19,15 @@ cp -n .env.example .env
 
 ## Write the bot
 
+:::caution[Pre-1.0 breaking change]
+Construct the bot with `Bot::new(BotConfig::new(token))`. The token-only `Bot::new(token)` form and `Bot::with_api_url` / `Bot::with_backend` constructors were removed. Runners now publish command menus automatically with `CommandMenuPolicy::BestEffort`; publication failures are logged and do not stop the runner.
+:::
+
 Save the following code as your application's `src/main.rs`:
 
 ```rust title="src/main.rs"
 use anyhow::{Context as _, Result};
-use jingzhe::{Bot, Context, command};
+use jingzhe::{Bot, BotConfig, Context, command};
 
 #[command(description = "Start")]
 async fn start(context: Context) -> Result<()> {
@@ -36,13 +40,13 @@ async fn main() -> Result<()> {
     let token = std::env::var("TELEGRAM_BOT_TOKEN")
         .context("Set TELEGRAM_BOT_TOKEN to the token from @BotFather")?;
 
-    Bot::new(token)?.command(start).run_polling().await?;
+    Bot::new(BotConfig::new(token))?.command(start).run_polling().await?;
 
     Ok(())
 }
 ```
 
-`Bot::new`, command registration, and request construction do not access the network. Network operations start only when `run_polling` is awaited.
+`Bot::new`, command registration, and request construction do not access the network. Network operations start only when `run_polling` is awaited. With registered commands, `run_polling` first attempts to publish the command menu.
 
 ## Run
 

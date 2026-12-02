@@ -55,13 +55,14 @@ async fn main() -> anyhow::Result<()> {
         .map_err(|error| anyhow::anyhow!("初始化 tracing 日志失败：{error}"))?;
     tracing::debug!(log_source = config.log_source, "完整协议示例配置已加载");
 
-    let mut bot = Bot::new(config.token)?.request_timeout(config.request_timeout)?;
+    let mut bot_config = BotConfig::new(config.token).request_timeout(config.request_timeout);
     if let Some(proxy) = config.proxy_url {
-        bot = match config.no_proxy {
-            Some(bypass) => bot.proxy_url_with_bypass(proxy, bypass)?,
-            None => bot.proxy_url(proxy)?,
+        bot_config = match config.no_proxy {
+            Some(bypass) => bot_config.proxy_url_with_bypass(proxy, bypass),
+            None => bot_config.proxy_url(proxy),
         };
     }
+    let bot = Bot::new(bot_config)?;
 
     bot.event(message_event)
         .event(inline_query_event)

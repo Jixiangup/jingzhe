@@ -9,8 +9,8 @@
 mod support;
 
 use jingzhe::{
-    Bot, ChatAdministratorRights, EditMessageText, Error, ForceReply, InlineButton, InlineKeyboard,
-    InputFile, KeyboardButton, KeyboardButtonPollType, KeyboardButtonRequestChat,
+    Bot, BotConfig, ChatAdministratorRights, EditMessageText, Error, ForceReply, InlineButton,
+    InlineKeyboard, InputFile, KeyboardButton, KeyboardButtonPollType, KeyboardButtonRequestChat,
     KeyboardButtonRequestManagedBot, KeyboardButtonRequestUsers, KeyboardButtonStyle,
     ReplyKeyboardMarkup, ReplyKeyboardRemove, ReplyMarkup, SendAnimation, SendDocument,
     SendMessage, SendPhoto,
@@ -236,7 +236,11 @@ fn placeholder_boundaries_count_unicode_characters_not_utf8_bytes() -> anyhow::R
 #[tokio::test]
 async fn all_markup_variants_are_sent_by_message_and_media_requests() -> anyhow::Result<()> {
     let server = MockServer::start().await;
-    let bot = Bot::with_api_url_and_backend(TOKEN, &server.uri(), support::backend())?;
+    let bot = Bot::new(
+        BotConfig::new(TOKEN)
+            .api_url(server.uri())
+            .backend(support::backend()),
+    )?;
     let markups: Vec<ReplyMarkup> = vec![
         ReplyKeyboardMarkup::new().row(["menu"]).into(),
         ReplyKeyboardRemove::new().into(),
@@ -312,7 +316,11 @@ async fn multipart_media_carries_the_reply_markup_as_json() -> anyhow::Result<()
         .mount(&server)
         .await;
 
-    let bot = Bot::with_api_url_and_backend(TOKEN, &server.uri(), support::backend())?;
+    let bot = Bot::new(
+        BotConfig::new(TOKEN)
+            .api_url(server.uri())
+            .backend(support::backend()),
+    )?;
     bot.request(
         SendDocument::new(42, InputFile::bytes("note.txt", b"content".to_vec())).reply_markup(
             ReplyKeyboardMarkup::new()
@@ -330,7 +338,11 @@ async fn multipart_media_carries_the_reply_markup_as_json() -> anyhow::Result<()
 #[tokio::test]
 async fn invalid_keyboards_are_returned_as_errors_before_network_io() -> anyhow::Result<()> {
     let server = MockServer::start().await;
-    let bot = Bot::with_api_url_and_backend(TOKEN, &server.uri(), support::backend())?;
+    let bot = Bot::new(
+        BotConfig::new(TOKEN)
+            .api_url(server.uri())
+            .backend(support::backend()),
+    )?;
     assert!(serde_json::from_value::<ChatAdministratorRights>(json!(true)).is_err());
     let invalid: Vec<ReplyMarkup> = vec![
         ReplyKeyboardMarkup::new().into(),
