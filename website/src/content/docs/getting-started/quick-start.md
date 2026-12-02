@@ -19,8 +19,8 @@ cp -n .env.example .env
 
 ## Write the bot
 
-:::caution[Pre-1.0 breaking change]
-Construct the bot with `Bot::new(BotConfig::new(token))`. The token-only `Bot::new(token)` form and `Bot::with_api_url` / `Bot::with_backend` constructors were removed. Runners now publish command menus automatically with `CommandMenuPolicy::BestEffort`; publication failures are logged and do not stop the runner.
+:::caution[Pre-1.0 API stability]
+Jingzhe has not reached 1.0. Public APIs may change incompatibly between releases. Pin the exact crate version and review release notes before upgrading.
 :::
 
 Save the following code as your application's `src/main.rs`:

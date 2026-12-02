@@ -4,11 +4,9 @@
 
 官方 API 文档：[https://core.telegram.org/bots/api](https://core.telegram.org/bots/api)。当前基于 **Bot API 10.5**，每个方法和类型的 Rust 文档都包含对应的官方链接。请求与模型由 Rust 源码直接维护，不依赖派生 JSON、抓取工具或生成器。
 
-## 1.0 之前的不兼容变更
+## 1.0 之前的 API 稳定性
 
-- 使用 `Bot::new(BotConfig::new(token))` 构造 Bot；已移除仅接收 Token 的 `Bot::new(token)` 和 `Bot::with_api_url` / `Bot::with_backend`。
-- API 地址、HTTP 后端、超时、代理、文件限制、长轮询和命令菜单策略通过 `BotConfig` 配置。
-- `run_polling` 和 `run_webhook` 默认使用 `CommandMenuPolicy::BestEffort` 自动发布命令菜单；失败记录日志并继续。使用 `Required` 阻止启动失败，或使用 `Disabled` 关闭自动发布。
+惊蛰尚未达到 1.0，公共 API 可能发生不兼容变更。请固定依赖版本，并在升级前查看发布说明。
 
 ## HTTP 后端与 TLS
 

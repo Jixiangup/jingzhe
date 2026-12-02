@@ -17,11 +17,9 @@
 </p>
 
 > [!WARNING]
-> **1.0 之前的不兼容变更**
+> **惊蛰尚未发布 1.0**
 >
-> - 使用 `Bot::new(BotConfig::new(token))` 构造 Bot。已移除仅接收 Token 的 `Bot::new(token)`，以及 `Bot::with_api_url` / `Bot::with_backend` 构造器。
-> - API 地址、HTTP 后端、超时、代理、文件限制、长轮询和命令菜单行为统一通过 `BotConfig` 配置。
-> - `run_polling` 和 `run_webhook` 现在默认使用 `CommandMenuPolicy::BestEffort` 自动发布已注册命令菜单。发布失败会记录日志，但不会阻止运行器启动；需要阻止启动时使用 `CommandMenuPolicy::Required`，需要关闭自动发布时使用 `CommandMenuPolicy::Disabled`。
+> 公共 API 在 1.0 之前可能发生不兼容变更。请固定依赖版本，并在升级前查看发布说明。
 
 惊蛰将类型化 API 请求、命令路由、类型化事件处理和消息路由整合在同一个 `Bot` 入口中，面向 **Telegram Bot API 10.5**。
 

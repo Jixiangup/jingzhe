@@ -39,10 +39,8 @@ import { Card, CardGrid, LinkCard } from '@astrojs/starlight/components';
   </Card>
 </CardGrid>
 
-:::caution[1.0 之前的不兼容变更]
-Bot 现在通过 `Bot::new(BotConfig::new(token))` 构造；已移除仅接收 Token 的 `Bot::new(token)` 和 `Bot::with_*` 构造器。API 地址、后端、超时、代理、文件限制、长轮询和命令菜单行为统一通过 `BotConfig` 配置。
-
-`run_polling` 和 `run_webhook` 现在默认使用 `CommandMenuPolicy::BestEffort` 发布已注册命令菜单。发布失败只记录日志，不会阻止运行器启动；需要失败即停止时使用 `CommandMenuPolicy::Required`，需要关闭自动发布时使用 `CommandMenuPolicy::Disabled`。
+:::caution[1.0 之前的 API 稳定性]
+惊蛰尚未达到 1.0，公共 API 可能发生不兼容变更。请固定依赖版本，并在升级前查看发布说明。
 :::
 
 ## 当前版本

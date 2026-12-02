@@ -17,11 +17,9 @@
 </p>
 
 > [!WARNING]
-> **Pre-1.0 breaking changes**
+> **Jingzhe is pre-1.0**
 >
-> - Construct bots with `Bot::new(BotConfig::new(token))`. The token-only `Bot::new(token)` form and `Bot::with_api_url` / `Bot::with_backend` constructors were removed.
-> - Configure API URL, backend, timeout, proxy, file limits, polling, and command menu behavior through `BotConfig`.
-> - `run_polling` and `run_webhook` now publish registered command menus automatically with `CommandMenuPolicy::BestEffort`. Publication failures are logged and do not prevent the receiver from starting. Use `CommandMenuPolicy::Required` to fail startup or `CommandMenuPolicy::Disabled` to opt out.
+> Public APIs may change incompatibly before 1.0. Pin the exact crate version and review release notes before upgrading.
 
 Jingzhe combines typed API requests, command routing, typed event handling, and message routing behind one `Bot` entry point. It targets **Telegram Bot API 10.5**.
 

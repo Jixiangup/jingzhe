@@ -19,8 +19,8 @@ cp -n .env.example .env
 
 ## 编写机器人
 
-:::caution[1.0 之前的不兼容变更]
-使用 `Bot::new(BotConfig::new(token))` 构造 Bot。已移除仅接收 Token 的 `Bot::new(token)`，以及 `Bot::with_api_url` / `Bot::with_backend` 构造器。运行器现在默认使用 `CommandMenuPolicy::BestEffort` 自动发布命令菜单；发布失败只记录日志，不会阻止运行。
+:::caution[1.0 之前的 API 稳定性]
+惊蛰尚未达到 1.0，公共 API 可能发生不兼容变更。请固定依赖版本，并在升级前查看发布说明。
 :::
 
 将以下代码保存为应用的 `src/main.rs`：
