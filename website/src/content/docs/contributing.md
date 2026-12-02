@@ -15,7 +15,7 @@ Remove bot tokens, webhook secrets, and proxy credentials from logs and configur
 | --- | --- | --- |
 | `crates/jingzhe` | `jingzhe` | API requests, models, client, routing, and runtime |
 | `crates/http` | `jingzhe-http` | HTTP backends, TLS, proxies, multipart, and streaming responses |
-| `crates/macros` | `jingzhe-macros` | `command` and `CallbackData` procedural macros |
+| `crates/macros` | `jingzhe-macros` | `command`, `event`, and `CallbackData` procedural macros |
 | `website` | `jingzhe-website` | Astro + Starlight documentation site |
 
 ## Validate Rust changes
@@ -51,4 +51,4 @@ bun run dev
 
 Describe the problem, behavior changes, and validation results. If a change depends on a real Telegram account's permissions, limits, or client behavior, state what was verified against a live account.
 
-Command and callback macro compile cases are covered by `trybuild`; protocol changes need corresponding regression tests. Update the documentation in `website/` when public APIs, configuration, or examples change.
+Command, event, and callback macro compile cases are covered by `trybuild`; protocol changes need corresponding regression tests. Update the documentation in `website/` when public APIs, configuration, or examples change.

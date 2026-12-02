@@ -55,5 +55,5 @@ Send `/start` to the bot in Telegram and it should reply with the welcome messag
 ## Next
 
 - Use [API requests](/guide/api-requests/) to call built-in Telegram methods directly.
-- Use [commands and state](/guide/commands/) to register multiple commands and share application state.
+- Use [commands and events](/guide/commands/) to register commands, subscribe to typed update fields, and share application state.
 - Use [keyboards and callbacks](/guide/keyboards/) to add inline buttons and typed callbacks.

@@ -14,11 +14,11 @@
 | --- | --- | --- |
 | [`crates/jingzhe`](crates/jingzhe/README.md) | `jingzhe` | API 请求、数据模型、客户端、消息路由和运行器 |
 | [`crates/http`](crates/http/README.md) | `jingzhe-http` | HTTP 后端、TLS、代理、multipart 编码和分块响应 |
-| [`crates/macros`](crates/macros/README.md) | `jingzhe-macros` | `command` 属性宏和 `CallbackData` 派生宏 |
+| [`crates/macros`](crates/macros/README.md) | `jingzhe-macros` | `command`、`event` 属性宏和 `CallbackData` 派生宏 |
 
 编码约定见 [`AGENTS.md`](AGENTS.md)。依赖在根 `Cargo.toml` 的 `[workspace.dependencies]` 中声明，成员通过 `workspace = true` 引用。crate 入口文件与目录同名，模块使用 `foo.rs` 配合 `foo/` 组织。
 
-测试放在所属 crate 的 `tests/` 目录中。现有测试使用本地模拟服务、虚构 Update 和 Token，无需真实 Telegram 凭据。修改协议或运行行为时，请补充对应的回归测试；命令和回调宏的编译场景由主库中的 trybuild 测试覆盖。
+测试放在所属 crate 的 `tests/` 目录中。现有测试使用本地模拟服务、虚构 Update 和 Token，无需真实 Telegram 凭据。修改协议或运行行为时，请补充对应的回归测试；命令、事件和回调宏的编译场景由主库中的 trybuild 测试覆盖。
 
 本地模拟测试不覆盖真实 Telegram 服务的端到端行为。线上权限、额度、支付资格和客户端兼容性需要使用实际账户验证。
 

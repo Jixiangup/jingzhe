@@ -4,7 +4,7 @@
 
 声明式、异步、类型安全的 Rust Telegram Bot API 库。
 
-惊蛰将类型化 API 请求、命令路由和更新处理整合在同一个 `Bot` 入口中，面向 **Telegram Bot API 10.5**。
+惊蛰将类型化 API 请求、命令路由、类型化事件处理和消息路由整合在同一个 `Bot` 入口中，面向 **Telegram Bot API 10.5**。
 
 ## 文档
 
@@ -47,6 +47,36 @@ async fn main() -> Result<()> {
 ```
 
 运行 `cargo run`，然后在 Telegram 中向机器人发送 `/start`。
+
+## 类型化事件
+
+使用 `#[event(UpdateEvent::InlineQuery)]` 在编译期绑定更新字段和载荷类型，再通过 `.event(...)` 注册生成的处理器定义：
+
+```rust
+use jingzhe::{
+    AnswerInlineQuery, Bot, Context, InlineQuery, InlineQueryResultArticle,
+    InputTextMessageContent, UpdateEvent, event,
+};
+
+#[event(UpdateEvent::InlineQuery)]
+async fn inline_query(context: Context, query: InlineQuery) -> anyhow::Result<()> {
+    let result = InlineQueryResultArticle::new(
+        "result-1",
+        "回复",
+        InputTextMessageContent::new(query.query),
+    );
+    context
+        .request(AnswerInlineQuery::new(query.id, vec![result.into()]))
+        .await?;
+    Ok(())
+}
+
+fn inline_bot(token: String) -> jingzhe::Result<Bot> {
+    Ok(Bot::new(token)?.event(inline_query))
+}
+```
+
+`UpdateEvent` 标记为 `#[non_exhaustive]`，覆盖当前已建模的全部 Telegram 更新字段。详细说明见[命令与事件指南](https://jingzhe.liujixiang.me/zh-cn/guide/commands/#类型化事件)。
 
 ## 开发
 

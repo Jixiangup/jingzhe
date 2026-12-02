@@ -9,7 +9,7 @@ use std::{
 
 use tracing::{debug, error, warn};
 
-use crate::{Bot, Callback, Context, Error, GetMe, Message, Result};
+use crate::{Bot, Callback, Context, Error, GetMe, Message, Result, UpdateEvent};
 
 /// 应用处理器返回的错误，不与 Telegram API 错误混淆。
 pub type HandlerError = Box<dyn StandardError + Send + Sync>;
@@ -56,6 +56,33 @@ impl<State> CommandDefinition<State> {
     /// 返回命令菜单说明。
     pub fn description(&self) -> &str {
         self.description
+    }
+}
+
+/// `#[event]` 宏生成的显式事件注册定义。
+pub struct EventDefinition<State> {
+    pub(crate) event: UpdateEvent,
+    pub(crate) handler: fn(Context<State>) -> HandlerFuture,
+}
+
+impl<State> Copy for EventDefinition<State> {}
+
+impl<State> Clone for EventDefinition<State> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<State> EventDefinition<State> {
+    /// 过程宏使用的常量构造器；普通用户优先使用 `#[event]`。
+    #[doc(hidden)]
+    pub const fn new(event: UpdateEvent, handler: fn(Context<State>) -> HandlerFuture) -> Self {
+        Self { event, handler }
+    }
+
+    /// 返回该处理器订阅的更新事件。
+    pub fn event(&self) -> UpdateEvent {
+        self.event
     }
 }
 

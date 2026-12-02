@@ -1,0 +1,5 @@
+error: 事件处理器必须是无泛型的 async fn，且接收 Context 和事件模型两个参数
+ --> tests/ui/fail_event_signature.rs:4:1
+  |
+4 | async fn handle(_context: jingzhe::Context) -> anyhow::Result<()> {
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

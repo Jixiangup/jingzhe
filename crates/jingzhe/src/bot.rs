@@ -4,8 +4,9 @@ use tokio::{io::AsyncWrite, sync::OnceCell};
 
 use crate::{
     ApiClient, BotCommand, Callback, CallbackData, CallbackHandler, CommandDefinition, Context,
-    DownloadFile, Error, HandlerError, HandlerFailure, HttpBackend, PollingConfig, Request, Result,
-    SetMyCommands, Update, router::Router,
+    DownloadFile, Error, EventDefinition, HandlerError, HandlerFailure, HttpBackend, PollingConfig,
+    Request, Result, SetMyCommands, Update,
+    router::{HandlerFuture, MessageRoute, Router},
 };
 
 /// 统一的机器人入口，可直接请求 API，也可显式注册和运行事件处理器。
@@ -245,6 +246,14 @@ impl<State: Send + Sync + 'static> Bot<State> {
         self
     }
 
+    /// 注册 `#[event]` 宏生成的类型化事件处理器，不执行网络操作。
+    ///
+    /// 同一更新事件只能注册一个处理器；重复注册会在 `validate` 或启动时报告。
+    pub fn event(self, event: EventDefinition<State>) -> Self {
+        let field = event.event.field();
+        self.register_event(field, Arc::new(event.handler))
+    }
+
     /// 注册未被命令消费的新消息兜底处理器；默认不处理编辑消息和频道消息。
     pub fn on_message<Function, HandlerTask, Failure>(mut self, handler: Function) -> Self
     where
@@ -373,7 +382,7 @@ impl<State: Send + Sync + 'static> Bot<State> {
     /// 会在 validate 时返回错误；注册过程不执行网络操作。
     /// 官方文档： <https://core.telegram.org/bots/api#update>.
     pub fn on_event<Event, Function, HandlerTask, Failure>(
-        mut self,
+        self,
         field: &'static str,
         handler: Function,
     ) -> Self
@@ -383,7 +392,30 @@ impl<State: Send + Sync + 'static> Bot<State> {
         HandlerTask: Future<Output = std::result::Result<(), Failure>> + Send + 'static,
         Failure: Into<HandlerError>,
     {
-        let router = Arc::make_mut(&mut self.router);
+        let route = Arc::new(move |context: Context<State>| -> HandlerFuture {
+            let event = context
+                .event()
+                .event_ref(field)
+                .and_then(|event| event.downcast_ref::<Event>())
+                .cloned()
+                .ok_or_else(|| Error::Operation {
+                    operation: "提取类型化事件",
+                    message: format!("{field} 的事件类型不匹配，请使用该 Update 字段对应的类型"),
+                });
+            match event {
+                Ok(event) => {
+                    let task = handler(context, event);
+                    Box::pin(async move { task.await.map_err(Into::into) })
+                }
+                Err(error) => Box::pin(async move { Err(error.into()) }),
+            }
+        });
+        self.register_event(field, route)
+    }
+
+    fn register_event(self, field: &'static str, route: MessageRoute<State>) -> Self {
+        let mut bot = self;
+        let router = Arc::make_mut(&mut bot.router);
         if field == "update_id" || field.is_empty() {
             router
                 .registration_errors
@@ -394,30 +426,8 @@ impl<State: Send + Sync + 'static> Bot<State> {
                 .registration_errors
                 .push("同一 Update 事件字段只能注册一个处理器");
         }
-        router.events.insert(
-            field,
-            Arc::new(move |context| {
-                let event = context
-                    .event()
-                    .event_ref(field)
-                    .and_then(|event| event.downcast_ref::<Event>())
-                    .cloned()
-                    .ok_or_else(|| Error::Operation {
-                        operation: "提取类型化事件",
-                        message: format!(
-                            "{field} 的事件类型不匹配，请使用该 Update 字段对应的类型"
-                        ),
-                    });
-                match event {
-                    Ok(event) => {
-                        let task = handler(context, event);
-                        Box::pin(async move { task.await.map_err(Into::into) })
-                    }
-                    Err(error) => Box::pin(async move { Err(error.into()) }),
-                }
-            }),
-        );
-        self
+        router.events.insert(field, route);
+        bot
     }
 
     /// 本地校验处理器注册及重复命令，不联网。

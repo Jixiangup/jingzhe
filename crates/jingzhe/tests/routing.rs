@@ -7,7 +7,10 @@ mod support;
 
 use std::{error::Error as StandardError, fmt, sync::Arc};
 
-use jingzhe::{Bot, Callback, CallbackData, Context, Error, Update, command};
+use jingzhe::{
+    Bot, Callback, CallbackData, Context, Error, InlineQuery, Message, Update, UpdateEvent,
+    command, event,
+};
 use serde_json::{Value, json};
 use tokio::sync::Mutex;
 use wiremock::{
@@ -40,6 +43,28 @@ async fn duplicate_start(_context: Context<AppState>) -> anyhow::Result<()> {
 
 #[command(description = "空状态")]
 async fn bare(_context: Context) -> anyhow::Result<()> {
+    Ok(())
+}
+
+#[event(UpdateEvent::InlineQuery)]
+async fn typed_inline_query(context: Context<AppState>, query: InlineQuery) -> anyhow::Result<()> {
+    context
+        .state()
+        .calls
+        .lock()
+        .await
+        .push(format!("inline:{}", query.query));
+    Ok(())
+}
+
+#[event(UpdateEvent::Message)]
+async fn typed_message(context: Context<AppState>, message: Message) -> anyhow::Result<()> {
+    context
+        .state()
+        .calls
+        .lock()
+        .await
+        .push(format!("message:{}", message.text.unwrap_or_default()));
     Ok(())
 }
 
@@ -105,6 +130,18 @@ fn callback_update(data: &str, inline: bool) -> anyhow::Result<Update> {
     )?)
 }
 
+fn inline_query_update(query: &str) -> anyhow::Result<Update> {
+    Ok(serde_json::from_value(json!({
+        "update_id": 3,
+        "inline_query": {
+            "id": "query-3",
+            "from": {"id": 9, "is_bot": false, "first_name": "测试用户"},
+            "query": query,
+            "offset": ""
+        }
+    }))?)
+}
+
 #[tokio::test]
 async fn commands_are_named_renamed_and_consumed_once() -> anyhow::Result<()> {
     let (bot, calls) = bot()?;
@@ -132,6 +169,76 @@ async fn commands_are_named_renamed_and_consumed_once() -> anyhow::Result<()> {
         ["start", "start", "settings", "message", "message"]
     );
     Ok(())
+}
+
+#[tokio::test]
+async fn typed_event_macro_dispatches_inline_query_and_rejects_duplicate_fields()
+-> anyhow::Result<()> {
+    let (initial_bot, calls) = bot()?;
+    let registered_bot = initial_bot.event(typed_inline_query).event(typed_message);
+    assert_eq!(typed_inline_query.event(), UpdateEvent::InlineQuery);
+
+    registered_bot
+        .process_update(inline_query_update("search")?)
+        .await?;
+    registered_bot.process_update(update("hello")?).await?;
+    assert_eq!(*calls.lock().await, ["inline:search", "message:hello"]);
+
+    let (bot, _calls) = bot()?;
+    let bot = bot.event(typed_inline_query).on_event(
+        "inline_query",
+        |_context: Context<AppState>, _query: InlineQuery| async { Ok::<_, anyhow::Error>(()) },
+    );
+    assert!(bot.validate().is_err());
+    Ok(())
+}
+
+#[test]
+fn update_event_fields_match_telegram_json_names() {
+    let events = [
+        (UpdateEvent::Message, "message"),
+        (UpdateEvent::EditedMessage, "edited_message"),
+        (UpdateEvent::ChannelPost, "channel_post"),
+        (UpdateEvent::EditedChannelPost, "edited_channel_post"),
+        (UpdateEvent::CallbackQuery, "callback_query"),
+        (UpdateEvent::BusinessConnection, "business_connection"),
+        (UpdateEvent::BusinessMessage, "business_message"),
+        (
+            UpdateEvent::EditedBusinessMessage,
+            "edited_business_message",
+        ),
+        (
+            UpdateEvent::DeletedBusinessMessages,
+            "deleted_business_messages",
+        ),
+        (UpdateEvent::GuestMessage, "guest_message"),
+        (UpdateEvent::MessageReaction, "message_reaction"),
+        (UpdateEvent::MessageReactionCount, "message_reaction_count"),
+        (UpdateEvent::InlineQuery, "inline_query"),
+        (UpdateEvent::ChosenInlineResult, "chosen_inline_result"),
+        (UpdateEvent::WidgetQuery, "widget_query"),
+        (UpdateEvent::SharedWidgetQuery, "shared_widget_query"),
+        (UpdateEvent::ShippingQuery, "shipping_query"),
+        (UpdateEvent::PreCheckoutQuery, "pre_checkout_query"),
+        (UpdateEvent::PurchasedPaidMedia, "purchased_paid_media"),
+        (UpdateEvent::Poll, "poll"),
+        (UpdateEvent::PollAnswer, "poll_answer"),
+        (UpdateEvent::MyChatMember, "my_chat_member"),
+        (UpdateEvent::ChatMember, "chat_member"),
+        (UpdateEvent::ChatJoinRequest, "chat_join_request"),
+        (UpdateEvent::ChatBoost, "chat_boost"),
+        (UpdateEvent::RemovedChatBoost, "removed_chat_boost"),
+        (UpdateEvent::ManagedBot, "managed_bot"),
+        (UpdateEvent::Subscription, "subscription"),
+        (
+            UpdateEvent::StoppedMessageGeneration,
+            "stopped_message_generation",
+        ),
+    ];
+
+    for (event, field) in events {
+        assert_eq!(event.field(), field);
+    }
 }
 
 #[tokio::test]

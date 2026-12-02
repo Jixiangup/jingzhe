@@ -7,7 +7,8 @@ use jingzhe::*;
 #[path = "get_me/config.rs"]
 mod config;
 
-async fn message(context: Context, message: Message) -> jingzhe::Result<()> {
+#[event(UpdateEvent::Message)]
+async fn message_event(context: Context, message: Message) -> jingzhe::Result<()> {
     let chat_id = message.chat.id;
     match message.text.as_deref() {
         Some("/rich") => {
@@ -33,7 +34,8 @@ async fn message(context: Context, message: Message) -> jingzhe::Result<()> {
     Ok(())
 }
 
-async fn inline_query(context: Context, query: InlineQuery) -> jingzhe::Result<()> {
+#[event(UpdateEvent::InlineQuery)]
+async fn inline_query_event(context: Context, query: InlineQuery) -> jingzhe::Result<()> {
     let content = InputTextMessageContent::new(query.query);
     let result = InlineQueryResultArticle::new("query-result", "发送查询文字", content);
     context
@@ -61,8 +63,8 @@ async fn main() -> anyhow::Result<()> {
         };
     }
 
-    bot.on_event("message", message)
-        .on_event("inline_query", inline_query)
+    bot.event(message_event)
+        .event(inline_query_event)
         .run_polling()
         .await?;
     Ok(())

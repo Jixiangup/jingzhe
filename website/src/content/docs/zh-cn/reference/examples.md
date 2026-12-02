@@ -10,7 +10,7 @@ description: 从最小请求到完整路由、文件、Webhook 与 Axum 集成�
 | [`get_me`](https://github.com/Jixiangup/jingzhe/blob/main/crates/jingzhe/examples/get_me.rs) | 查询机器人信息，了解最小 API 请求 |
 | [`polling`](https://github.com/Jixiangup/jingzhe/blob/main/crates/jingzhe/examples/polling.rs) | 命令、共享状态、消息处理与类型化按钮回调 |
 | [`files`](https://github.com/Jixiangup/jingzhe/blob/main/crates/jingzhe/examples/files.rs) | 上传、下载与复用 Telegram 文件 |
-| [`full_api`](https://github.com/Jixiangup/jingzhe/blob/main/crates/jingzhe/examples/full_api.rs) | 类型化消息、富消息、Widgets 与 Inline Mode |
+| [`full_api`](https://github.com/Jixiangup/jingzhe/blob/main/crates/jingzhe/examples/full_api.rs) | 类型化事件宏、富消息、Widgets 与 Inline Mode |
 | [`webhook`](https://github.com/Jixiangup/jingzhe/blob/main/crates/jingzhe/examples/webhook.rs) | 独立运行 Axum Webhook 服务 |
 | [`axum_integration`](https://github.com/Jixiangup/jingzhe/blob/main/crates/jingzhe/examples/axum_integration.rs) | 将 Webhook 路由接入已有 Axum 服务 |
 

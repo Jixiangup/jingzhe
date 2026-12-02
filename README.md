@@ -4,7 +4,7 @@
 
 Declarative, async, type-safe Rust Telegram Bot API library.
 
-Jingzhe combines typed API requests, command routing, and update handling behind one `Bot` entry point. It targets **Telegram Bot API 10.5**.
+Jingzhe combines typed API requests, command routing, typed event handling, and message routing behind one `Bot` entry point. It targets **Telegram Bot API 10.5**.
 
 ## Documentation
 
@@ -47,6 +47,36 @@ async fn main() -> Result<()> {
 ```
 
 Run it with `cargo run`, then send `/start` to the bot.
+
+## Typed events
+
+Use `#[event(UpdateEvent::InlineQuery)]` to bind an update field and payload type at compile time, then register the generated definition with `.event(...)`:
+
+```rust
+use jingzhe::{
+    AnswerInlineQuery, Bot, Context, InlineQuery, InlineQueryResultArticle,
+    InputTextMessageContent, UpdateEvent, event,
+};
+
+#[event(UpdateEvent::InlineQuery)]
+async fn inline_query(context: Context, query: InlineQuery) -> anyhow::Result<()> {
+    let result = InlineQueryResultArticle::new(
+        "result-1",
+        "Reply",
+        InputTextMessageContent::new(query.query),
+    );
+    context
+        .request(AnswerInlineQuery::new(query.id, vec![result.into()]))
+        .await?;
+    Ok(())
+}
+
+fn inline_bot(token: String) -> jingzhe::Result<Bot> {
+    Ok(Bot::new(token)?.event(inline_query))
+}
+```
+
+`UpdateEvent` is `#[non_exhaustive]` and covers all currently modeled Telegram update fields. See the [commands and events guide](https://jingzhe.liujixiang.me/guide/commands/#typed-events) for details.
 
 ## Development
 

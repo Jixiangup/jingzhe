@@ -1,0 +1,5 @@
+error: 不支持的 UpdateEvent::Unknown
+ --> tests/ui/fail_event_unknown.rs:3:31
+  |
+3 | #[event(jingzhe::UpdateEvent::Unknown)]
+  |                               ^^^^^^^

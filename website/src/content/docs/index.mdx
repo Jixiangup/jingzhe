@@ -22,11 +22,11 @@ import { Card, CardGrid, LinkCard } from '@astrojs/starlight/components';
 
 ## One entry point for requests, routing, and runtime
 
-Jingzhe combines Telegram Bot API requests, command handling, and message routing behind the same `Bot` entry point. Send typed requests directly, or build a complete bot with command macros, shared state, and typed callbacks.
+Jingzhe combines Telegram Bot API requests, command handling, typed event routing, and message routing behind the same `Bot` entry point. Send typed requests directly, or build a complete bot with command and event macros, shared state, and typed callbacks.
 
 <CardGrid>
-  <Card title="Declarative commands" icon="pencil">
-    Define commands with `#[command]`, then reply and access application state through `Context`.
+  <Card title="Commands and typed events" icon="pencil">
+    Define commands with `#[command]` and subscribe to update fields with `#[event(UpdateEvent::...)]`.
   </Card>
   <Card title="Typed API" icon="seti:rust">
     Build requests and read responses with Rust types. Optional parameters use builders.

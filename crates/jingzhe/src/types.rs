@@ -730,6 +730,170 @@ pub struct Update {
     pub extra: BTreeMap<String, Value>,
 }
 
+/// Telegram [`Update`] 中可接收的事件类型。
+///
+/// 枚举变体只标识事件位于 `Update` 的哪个可选字段，不承载事件数据。
+/// 使用 `#[event(UpdateEvent::InlineQuery)]` 可将处理器绑定到对应字段和类型。
+/// `#[non_exhaustive]` 允许 Bot API 新增事件时追加变体而不破坏外部穷尽匹配。
+/// 官方文档：<https://core.telegram.org/bots/api#update>。
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum UpdateEvent {
+    /// 任意类型的新消息。
+    /// 官方文档：<https://core.telegram.org/bots/api#message>。
+    Message,
+
+    /// 机器人已知消息的编辑版本。
+    /// 官方文档：<https://core.telegram.org/bots/api#message>。
+    EditedMessage,
+
+    /// 频道中的新帖子。
+    /// 官方文档：<https://core.telegram.org/bots/api#message>。
+    ChannelPost,
+
+    /// 频道帖子的编辑版本。
+    /// 官方文档：<https://core.telegram.org/bots/api#message>。
+    EditedChannelPost,
+
+    /// 新按钮回调查询。
+    /// 官方文档：<https://core.telegram.org/bots/api#callbackquery>。
+    CallbackQuery,
+
+    /// 机器人连接、断开或修改商业账户连接。
+    /// 官方文档：<https://core.telegram.org/bots/api#businessconnection>。
+    BusinessConnection,
+
+    /// 来自已连接商业账户的新消息。
+    /// 官方文档：<https://core.telegram.org/bots/api#message>。
+    BusinessMessage,
+
+    /// 来自已连接商业账户的消息编辑版本。
+    /// 官方文档：<https://core.telegram.org/bots/api#message>。
+    EditedBusinessMessage,
+
+    /// 从已连接商业账户删除的消息。
+    /// 官方文档：<https://core.telegram.org/bots/api#businessmessagesdeleted>。
+    DeletedBusinessMessages,
+
+    /// 新的访客消息。
+    /// 官方文档：<https://core.telegram.org/bots/api#message>、
+    /// <https://core.telegram.org/bots/api#answerguestquery>。
+    GuestMessage,
+
+    /// 用户修改了消息回应。
+    /// 官方文档：<https://core.telegram.org/bots/api#messagereactionupdated>。
+    MessageReaction,
+
+    /// 匿名消息回应数量发生变化。
+    /// 官方文档：<https://core.telegram.org/bots/api#messagereactioncountupdated>。
+    MessageReactionCount,
+
+    /// 新的内联查询。
+    /// 官方文档：<https://core.telegram.org/bots/api#inlinequery>。
+    InlineQuery,
+
+    /// 用户选择了内联查询结果。
+    /// 官方文档：<https://core.telegram.org/bots/api#choseninlineresult>。
+    ChosenInlineResult,
+
+    /// 新的 Widget 查询。
+    /// 官方文档：<https://core.telegram.org/bots/api#widgetquery>。
+    WidgetQuery,
+
+    /// 共享 Widget 消息中的新查询。
+    /// 官方文档：<https://core.telegram.org/bots/api#sharedwidgetquery>。
+    SharedWidgetQuery,
+
+    /// 灵活价格发票的配送查询。
+    /// 官方文档：<https://core.telegram.org/bots/api#shippingquery>。
+    ShippingQuery,
+
+    /// 结账前查询。
+    /// 官方文档：<https://core.telegram.org/bots/api#precheckoutquery>。
+    PreCheckoutQuery,
+
+    /// 用户完成了付费媒体购买。
+    /// 官方文档：<https://core.telegram.org/bots/api#paidmediapurchased>。
+    PurchasedPaidMedia,
+
+    /// 投票状态变化。
+    /// 官方文档：<https://core.telegram.org/bots/api#poll>。
+    Poll,
+
+    /// 用户在非匿名投票中修改答案。
+    /// 官方文档：<https://core.telegram.org/bots/api#pollanswer>。
+    PollAnswer,
+
+    /// 机器人自身的聊天成员状态变化。
+    /// 官方文档：<https://core.telegram.org/bots/api#chatmemberupdated>。
+    MyChatMember,
+
+    /// 其他聊天成员的状态变化。
+    /// 官方文档：<https://core.telegram.org/bots/api#chatmemberupdated>。
+    ChatMember,
+
+    /// 用户申请加入聊天。
+    /// 官方文档：<https://core.telegram.org/bots/api#chatjoinrequest>。
+    ChatJoinRequest,
+
+    /// 聊天 Boost 被添加或修改。
+    /// 官方文档：<https://core.telegram.org/bots/api#chatboostupdated>。
+    ChatBoost,
+
+    /// 聊天 Boost 被移除。
+    /// 官方文档：<https://core.telegram.org/bots/api#chatboostremoved>。
+    RemovedChatBoost,
+
+    /// 受管理机器人被创建，或 Token、Owner 发生变化。
+    /// 官方文档：<https://core.telegram.org/bots/api#managedbotupdated>。
+    ManagedBot,
+
+    /// 用户付费订阅发生变化。
+    /// 官方文档：<https://core.telegram.org/bots/api#botsubscriptionupdated>。
+    Subscription,
+
+    /// 用户要求机器人停止生成消息。
+    /// 官方文档：<https://core.telegram.org/bots/api#messagegenerationstopped>。
+    StoppedMessageGeneration,
+}
+
+impl UpdateEvent {
+    /// 返回事件在 `Update` 中对应的 JSON 字段名。
+    pub const fn field(self) -> &'static str {
+        match self {
+            Self::Message => "message",
+            Self::EditedMessage => "edited_message",
+            Self::ChannelPost => "channel_post",
+            Self::EditedChannelPost => "edited_channel_post",
+            Self::CallbackQuery => "callback_query",
+            Self::BusinessConnection => "business_connection",
+            Self::BusinessMessage => "business_message",
+            Self::EditedBusinessMessage => "edited_business_message",
+            Self::DeletedBusinessMessages => "deleted_business_messages",
+            Self::GuestMessage => "guest_message",
+            Self::MessageReaction => "message_reaction",
+            Self::MessageReactionCount => "message_reaction_count",
+            Self::InlineQuery => "inline_query",
+            Self::ChosenInlineResult => "chosen_inline_result",
+            Self::WidgetQuery => "widget_query",
+            Self::SharedWidgetQuery => "shared_widget_query",
+            Self::ShippingQuery => "shipping_query",
+            Self::PreCheckoutQuery => "pre_checkout_query",
+            Self::PurchasedPaidMedia => "purchased_paid_media",
+            Self::Poll => "poll",
+            Self::PollAnswer => "poll_answer",
+            Self::MyChatMember => "my_chat_member",
+            Self::ChatMember => "chat_member",
+            Self::ChatJoinRequest => "chat_join_request",
+            Self::ChatBoost => "chat_boost",
+            Self::RemovedChatBoost => "removed_chat_boost",
+            Self::ManagedBot => "managed_bot",
+            Self::Subscription => "subscription",
+            Self::StoppedMessageGeneration => "stopped_message_generation",
+        }
+    }
+}
+
 /// 被回复消息的选择参数。
 /// 官方文档：<https://core.telegram.org/bots/api#replyparameters>。
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]

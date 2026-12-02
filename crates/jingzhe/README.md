@@ -112,18 +112,32 @@ async fn send(bot: &Bot, chat_id: i64) -> jingzhe::Result<()> {
 `Context::event()` 直接返回完整的 `Update`，无需转换到另一套协议模型。`Bot::process_update` 同时供长轮询、Webhook 和外部 HTTP 服务使用。
 
 ```rust
-use jingzhe::{AnswerInlineQuery, Bot, Context, InlineQuery, InlineQueryResultArticle, InputTextMessageContent};
+use jingzhe::{
+    AnswerInlineQuery, Bot, Context, InlineQuery, InlineQueryResultArticle,
+    InputTextMessageContent, UpdateEvent, event,
+};
+
+#[event(UpdateEvent::InlineQuery)]
+async fn inline_query(context: Context, query: InlineQuery) -> anyhow::Result<()> {
+    let result = InlineQueryResultArticle::new(
+        "result-1",
+        "回复",
+        InputTextMessageContent::new(query.query),
+    );
+    context
+        .request(AnswerInlineQuery::new(query.id, vec![result.into()]))
+        .await?;
+    Ok(())
+}
 
 fn inline_bot(token: String) -> jingzhe::Result<Bot> {
-    Ok(Bot::new(token)?.on_event("inline_query", |context: Context, query: InlineQuery| async move {
-        let result = InlineQueryResultArticle::new("result-1", "回复", InputTextMessageContent::new(query.query));
-        context.request(AnswerInlineQuery::new(query.id, vec![result.into()])).await?;
-        Ok::<_, jingzhe::Error>(())
-    }))
+    Ok(Bot::new(token)?.event(inline_query))
 }
 ```
 
-事件路由直接借用并克隆对应字段，不经过 JSON 往返转换。事件类型与字段不匹配时返回包含字段名的错误。显式事件处理器优先于命令、普通消息和回调路由；同一字段只能注册一次。注册 `message` 会接管新消息，包括其中的命令；未知扩展事件可以通过 `serde_json::Value` 接收。
+`#[event(UpdateEvent::InlineQuery)]` 在编译期把 `Update.inline_query` 与 `InlineQuery` 模型绑定，注册时使用生成的 `EventDefinition`，不依赖事件字符串。`UpdateEvent` 标记为 `#[non_exhaustive]`，Telegram 新增更新类型时可以在未来版本追加变体。需要接收未知扩展字段时，仍可使用底层的 `.on_event(...)` 或在 `.on_update(...)` 中检查原始 `Update`。
+
+事件路由直接借用并克隆对应字段，不经过 JSON 往返转换。类型化事件处理器优先于命令、普通消息和回调路由；同一字段只能注册一次。注册 `message` 会接管新消息，包括其中的命令；未知扩展事件可以通过 `serde_json::Value` 接收。
 
 运行 `cargo run -p jingzhe --example full_api` 可体验类型化消息、富消息、Widgets 与 Inline Mode；Inline Mode 需要先在 BotFather 中启用。
 
@@ -233,7 +247,7 @@ fn menu(chat_id: i64) -> SendMessage {
 
 用户、聊天和受管理机器人选择条件分别使用 `KeyboardButtonRequestUsers`、`KeyboardButtonRequestChat`、`KeyboardButtonRequestManagedBot`。聊天管理员权限条件使用 `ChatAdministratorRights`，权限子集/超集关系由 Telegram 校验。
 
-文字按钮发送**普通 Message**，可由 `.on_message(...)` 接收，不触发 `.callback::<Action>(...)`。联系方式、位置、投票及选择结果通过消息或服务事件返回：`contact`、`location`、`poll`、`users_shared`、`chat_shared`、`managed_bot_created` 和 `Update::managed_bot` 均有类型化字段，可通过消息处理器或 `.on_event(...)` 处理。Mini App 的 `web_app_data` 已类型化。返回数据仍需业务校验，不代表用户授权。
+文字按钮发送**普通 Message**，可由 `.on_message(...)` 接收，不触发 `.callback::<Action>(...)`。联系方式、位置、投票及选择结果通过消息或服务事件返回：`contact`、`location`、`poll`、`users_shared`、`chat_shared`、`managed_bot_created` 和 `Update::managed_bot` 均有类型化字段，可通过消息处理器、`.event(...)` 或底层 `.on_event(...)` 处理。Mini App 的 `web_app_data` 已类型化。返回数据仍需业务校验，不代表用户授权。
 
 特殊按钮仅在私聊可用；回复键盘、移除键盘和 ForceReply 不支持频道及以商业账户名义发送的消息。图标、机器人管理或 Premium 等资格仍由 Telegram 校验。
 

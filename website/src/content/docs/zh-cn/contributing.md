@@ -15,7 +15,7 @@ description: 本地开发、验证命令、问题反馈和文档维护方式。
 | --- | --- | --- |
 | `crates/jingzhe` | `jingzhe` | API 请求、数据模型、客户端、消息路由和运行器 |
 | `crates/http` | `jingzhe-http` | HTTP 后端、TLS、代理、multipart 和分块响应 |
-| `crates/macros` | `jingzhe-macros` | `command` 与 `CallbackData` 过程宏 |
+| `crates/macros` | `jingzhe-macros` | `command`、`event` 与 `CallbackData` 过程宏 |
 | `website` | `jingzhe-docs` | Astro + Starlight 官网文档 |
 
 ## Rust 验证
@@ -51,4 +51,4 @@ bun run dev
 
 在 Pull Request 中说明解决的问题、行为变化和验证结果。如果改动依赖真实 Telegram 账户的权限、额度或客户端行为，请注明实际验证范围。
 
-命令和回调宏的编译场景由 `trybuild` 覆盖；协议修改应补充对应回归测试。公共 API、配置或示例用法变化时，请同步更新 `website/` 中的文档。
+命令、事件和回调宏的编译场景由 `trybuild` 覆盖；协议修改应补充对应回归测试。公共 API、配置或示例用法变化时，请同步更新 `website/` 中的文档。

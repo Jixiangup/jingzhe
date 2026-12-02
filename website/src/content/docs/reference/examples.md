@@ -10,7 +10,7 @@ Repository examples live in [`crates/jingzhe/examples`](https://github.com/Jixia
 | [`get_me`](https://github.com/Jixiangup/jingzhe/blob/main/crates/jingzhe/examples/get_me.rs) | Bot information and the smallest API request |
 | [`polling`](https://github.com/Jixiangup/jingzhe/blob/main/crates/jingzhe/examples/polling.rs) | Commands, shared state, message handling, and typed button callbacks |
 | [`files`](https://github.com/Jixiangup/jingzhe/blob/main/crates/jingzhe/examples/files.rs) | Uploading, downloading, and reusing Telegram files |
-| [`full_api`](https://github.com/Jixiangup/jingzhe/blob/main/crates/jingzhe/examples/full_api.rs) | Typed messages, rich messages, Widgets, and Inline Mode |
+| [`full_api`](https://github.com/Jixiangup/jingzhe/blob/main/crates/jingzhe/examples/full_api.rs) | Typed event macros, rich messages, Widgets, and Inline Mode |
 | [`webhook`](https://github.com/Jixiangup/jingzhe/blob/main/crates/jingzhe/examples/webhook.rs) | Standalone Axum webhook service |
 | [`axum_integration`](https://github.com/Jixiangup/jingzhe/blob/main/crates/jingzhe/examples/axum_integration.rs) | Merge webhook routes into an existing Axum service |
 

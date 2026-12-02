@@ -22,11 +22,11 @@ import { Card, CardGrid, LinkCard } from '@astrojs/starlight/components';
 
 ## 一套入口，覆盖请求、路由与运行
 
-惊蛰把 Telegram Bot API 请求、命令处理和消息路由整合在同一个 `Bot` 入口中。你可以只发送类型化请求，也可以使用命令宏、共享状态和类型化回调构建完整机器人。
+惊蛰把 Telegram Bot API 请求、命令处理、类型化事件路由和消息路由整合在同一个 `Bot` 入口中。你可以只发送类型化请求，也可以使用命令与事件宏、共享状态和类型化回调构建完整机器人。
 
 <CardGrid>
-  <Card title="声明式命令" icon="pencil">
-    用 `#[command]` 定义命令，通过 `Context` 回复消息并访问应用状态。
+  <Card title="命令与类型化事件" icon="pencil">
+    用 `#[command]` 定义命令，用 `#[event(UpdateEvent::...)]` 订阅更新字段。
   </Card>
   <Card title="类型化 API" icon="seti:rust">
     使用 Rust 类型构造请求、读取响应，通过 Builder 设置可选参数。

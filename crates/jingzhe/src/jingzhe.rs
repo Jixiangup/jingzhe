@@ -1,6 +1,6 @@
 //! 惊蛰（Jingzhe）：声明式、异步、类型安全的 Telegram Bot API 库。
 //!
-//! 统一通过 [`Bot`] 请求 API、注册命令、共享状态并接收更新。
+//! 统一通过 [`Bot`] 请求 API、注册命令和类型化事件、共享状态并接收更新。
 //! 提供 [`Context`]、类型化 [`Callback`]、长轮询及可选 `webhook` feature。
 //! 请求与模型按领域维护，统一从 crate 根命名空间导出。
 //! 协议基于 Bot API 10.5，字段含义及服务端限制以各类型链接的官方文档为准。
@@ -27,7 +27,7 @@ pub use context::Context;
 pub use error::{ApiError, Error, Result};
 pub use files::{Attachment, DownloadFile, InputFile};
 pub use jingzhe_http::HttpBackend;
-pub use jingzhe_macros::{CallbackData, command};
+pub use jingzhe_macros::{CallbackData, command, event};
 pub use keyboard::{
     ForceReply, InlineButton, InlineKeyboard, KeyboardButton, KeyboardButtonPollType,
     KeyboardButtonRequestChat, KeyboardButtonRequestManagedBot, KeyboardButtonRequestUsers,
@@ -35,7 +35,9 @@ pub use keyboard::{
     escape_markdown_v2,
 };
 pub use requests::*;
-pub use router::{CallbackHandler, CommandDefinition, HandlerError, HandlerFailure};
+pub use router::{
+    CallbackHandler, CommandDefinition, EventDefinition, HandlerError, HandlerFailure,
+};
 #[cfg(feature = "webhook")]
 pub use runtime::WebhookConfig;
 pub use runtime::{PollingConfig, RunError};

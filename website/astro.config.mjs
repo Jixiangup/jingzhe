@@ -76,7 +76,7 @@ export default defineConfig({
           translations: { 'zh-CN': '核心功能' },
           items: [
             { label: 'API requests', translations: { 'zh-CN': 'API 请求' }, link: '/guide/api-requests/' },
-            { label: 'Commands and state', translations: { 'zh-CN': '命令与状态' }, link: '/guide/commands/' },
+            { label: 'Commands and events', translations: { 'zh-CN': '命令与事件' }, link: '/guide/commands/' },
             { label: 'Keyboards and callbacks', translations: { 'zh-CN': '键盘与回调' }, link: '/guide/keyboards/' },
             { label: 'Files and Mini Apps', translations: { 'zh-CN': '文件与 Mini App' }, link: '/guide/files/' },
           ],
